@@ -190,7 +190,7 @@
             <meter min="0" max="{{.Capacity}}" value="{{.Value}}" aria-label="{{.Label}}"></meter>
           </li>{{end}}</ul>
       </section>{{end}}
-      {{if and (eq .Path `/logs`) (eq .TabID `journal`) .Records}}
+      {{if and (not .Shell.Live) (eq .Path `/logs`) (eq .TabID `journal`) .Records}}
       <section class="card analytics" data-replay aria-labelledby="replay-title">
         <div class="card-heading">
           <h2 id="replay-title">Journal replay</h2><span class="source">Fixture · not live</span>
@@ -238,6 +238,29 @@
             </a></li>
           {{end}}
         </ul>
+      </section>
+      {{end}}
+      {{if and (eq .Path `/config`) (eq .TabID `tree`) .ConfigTree}}
+      <section class="card analytics" aria-labelledby="config-tree-title">
+        <div class="card-heading">
+          <h2 id="config-tree-title">Running configuration tree</h2>
+          <span class="source">Server-redacted · read-only</span>
+        </div>
+        <div class="config-tree">
+          {{range .ConfigTree}}{{template "config-node" .}}{{end}}
+        </div>
+      </section>
+      {{end}}
+      {{if and (eq .Path `/config`) (eq .TabID `set`) .SetBlock}}
+      <section class="card analytics" aria-labelledby="config-set-title">
+        <div class="card-heading">
+          <h2 id="config-set-title">Set commands (redacted)</h2>
+          <div class="iface-toolbar">
+            <button type="button" class="copy-set-btn" data-copy="{{.SetBlock}}">Copy set commands</button>
+            <span class="source" data-copy-status role="status"></span>
+          </div>
+        </div>
+        <pre class="config-block"><code>{{.SetBlock}}</code></pre>
       </section>
       {{end}}
       <section class="card" id="firewall-rules" aria-labelledby="records-title">
@@ -490,8 +513,8 @@
           <dt>Status</dt>
           <dd>{{.Status}}</dd>
         </dl>
-        {{range .Values}}<div class="copy-row"><code>{{.}}</code><button type="button" data-copy="{{.}}">Copy
-            value</button></div>{{end}}
+        {{range .Values}}<div class="copy-row"><code>{{.}}</code>{{if and (ne . `[REDACTED]`) (ne . `•••••• (changed)`)}}<button type="button" data-copy="{{.}}">Copy
+            value</button>{{end}}</div>{{end}}
         <p data-copy-status role="status"></p>
         {{if $.Related}}<a href="{{$.Related}}">Open related evidence</a>{{end}}
       </section>
@@ -505,3 +528,16 @@
 </body>
 
 </html>
+{{define "config-node"}}
+{{if .Children}}
+<details class="config-branch" open>
+  <summary>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<strong>{{.Name}}</strong>{{end}} <span class="muted">{ {{len .Children}} }</span></summary>
+  <div class="config-children">{{range .Children}}{{template "config-node" .}}{{end}}</div>
+</details>
+{{else}}
+<div class="config-leaf">
+  <span class="config-key">{{.Name}}</span>
+  {{if .Redacted}}<span class="config-redacted">[REDACTED]</span>{{else if .Value}}<code class="config-val">{{.Value}}</code>{{end}}
+</div>
+{{end}}
+{{end}}

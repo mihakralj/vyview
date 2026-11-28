@@ -43,6 +43,12 @@ func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview,
 	return Fixture(rangeID, scenario)
 }
 
+type ConfigNode struct {
+	Name, Value, Href string
+	Redacted          bool
+	Children          []ConfigNode
+}
+
 type Page struct {
 	Path, Title, Description, Source string
 	Sections                         []Section
@@ -55,6 +61,8 @@ type Page struct {
 	ZoneNames                        []string
 	ZonePolicies                     []ZonePolicy
 	PhysicalPorts                    []PhysicalPort
+	ConfigTree                       []ConfigNode
+	SetBlock                         string
 }
 
 type ZonePolicy struct {

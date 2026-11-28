@@ -1,0 +1,89 @@
+package exec
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"time"
+)
+
+const (
+	defaultTimeout = 5 * time.Second
+	maxOutputBytes = 2 << 20 // 2 MiB hard output cap
+)
+
+// JournalctlPath is the allowlisted absolute path to systemd's journalctl binary.
+var JournalctlPath = "/usr/bin/journalctl"
+
+// RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
+// command with strictly typed, bounded parameters (no shell invocation, minimal env).
+func RunJournalJSON(ctx context.Context, lines int, since string) ([]byte, error) {
+	if lines <= 0 {
+		lines = 100
+	}
+	if lines > 500 {
+		lines = 500
+	}
+	args := []string{"-o", "json", "--no-pager", "-n", strconv.Itoa(lines)}
+	if since != "" {
+		switch since {
+		case "1h", "6h", "24h", "7d":
+			args = append(args, "--since", "-"+since)
+		default:
+			return nil, fmt.Errorf("invalid journal window %q", since)
+		}
+	}
+	return runAllowlisted(ctx, JournalctlPath, args)
+}
+
+func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, error) {
+	runCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &limitedWriter{w: &stderr, limit: 4096}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	out, readErr := io.ReadAll(io.LimitReader(stdout, maxOutputBytes))
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if waitErr != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%s timed out", bin)
+		}
+		return out, fmt.Errorf("%s failed: %w (%s)", bin, waitErr, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return out, nil
+}
+
+type limitedWriter struct {
+	w     io.Writer
+	limit int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) > l.limit {
+		p = p[:l.limit]
+	}
+	n, err := l.w.Write(p)
+	l.limit -= n
+	return len(p), err
+}

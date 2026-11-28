@@ -1,15 +1,19 @@
 package live
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
@@ -186,5 +190,65 @@ func TestLiveSSEPatchStream(t *testing.T) {
 	body := rec.Body.String()
 	if strings.Count(body, "event: patch") < 2 || !strings.Contains(body, "eth0") {
 		t.Fatalf("expected initial + ticked SSE patch events containing eth0, got: %q", body[:min(len(body), 300)])
+	}
+}
+
+func TestLiveConfigAndLogsPages(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-cfg"}, collect.InterfaceSnapshot{})
+
+	priorCfg := "interfaces {\n  ethernet eth0 {\n    description \"Old\"\n  }\n}\nsystem {\n  login {\n    user vyos {\n      authentication {\n        encrypted-password \"OLD-SECRET\"\n      }\n    }\n  }\n}\n"
+	activeCfg := "interfaces {\n  ethernet eth0 {\n    description \"New\"\n  }\n}\nsystem {\n  login {\n    user vyos {\n      authentication {\n        encrypted-password \"NEW-SECRET\"\n      }\n    }\n  }\n}\n"
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	_, _ = gw.Write([]byte(priorCfg))
+	_ = gw.Close()
+
+	prov := NewProvider(store)
+	prov.ConfigRoot = fstest.MapFS{
+		"config/config.boot":              {Data: []byte(activeCfg)},
+		"config/archive/commits":          {Data: []byte("|1795752057|vyos|cli|Update description|\n|1795751707|root|vyos-boot-config-loader|commit|\n")},
+		"config/archive/config.boot.1.gz": {Data: gzBuf.Bytes()},
+	}
+	prov.JournalFn = func(_ context.Context, _ int, _ string) (logs.Snapshot, error) {
+		return logs.ParseJSONLines([]byte(`{"PRIORITY":"4","__REALTIME_TIMESTAMP":"1795840300000000","_SYSTEMD_UNIT":"kea-dhcp4.service","MESSAGE":"Pool warning"}`+"\n"), time.Now().UTC()), nil
+	}
+
+	handler, err := demo.HandlerWithProvider(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		path   string
+		want   []string
+		forbid []string
+	}{
+		{"/config", []string{"Running configuration tree", "[REDACTED]", "/interfaces/eth0"}, []string{"NEW-SECRET", "OLD-SECRET"}},
+		{"/config?tab=set", []string{"set interfaces ethernet eth0 description", "[REDACTED]"}, []string{"NEW-SECRET"}},
+		{"/config?tab=diff", []string{"Old", "New", "•••••• (changed)"}, []string{"NEW-SECRET", "OLD-SECRET"}},
+		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},
+		{"/logs", []string{"kea-dhcp4", "Pool warning", "Journal entries per bucket"}, nil},
+		{"/logs?tab=events", []string{"Commit r0", "Pool warning"}, nil},
+		{"/", []string{"Commit r0", "kea-dhcp4"}, nil},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", tc.path, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("GET %s: missing %q", tc.path, w)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(body, f) {
+					t.Errorf("GET %s: leaked forbidden %q", tc.path, f)
+				}
+			}
+		})
 	}
 }

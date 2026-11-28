@@ -3,29 +3,54 @@ package live
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"math"
+	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
+	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
 // Provider adapts live router telemetry from a ring.Store into the read-only
 // demo.Provider, demo.MetaProvider, and demo.StreamProvider contracts.
 type Provider struct {
-	store *ring.Store
-	hub   *sse.Hub
+	store      *ring.Store
+	hub        *sse.Hub
+	ConfigRoot fs.FS
+	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
+
+	cacheMu       sync.Mutex
+	journalCache  map[string]cachedJournal
+	configCache   vyosconfig.Snapshot
+	configCachedAt time.Time
+	hasConfigCache bool
+}
+
+type cachedJournal struct {
+	snap logs.Snapshot
+	at   time.Time
 }
 
 func NewProvider(store *ring.Store) *Provider {
-	return &Provider{store: store}
+	return NewProviderWithHub(store, nil)
 }
 
 func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
-	return &Provider{store: store, hub: hub}
+	return &Provider{
+		store:        store,
+		hub:          hub,
+		ConfigRoot:   os.DirFS("/"),
+		JournalFn:    logs.Collect,
+		journalCache: make(map[string]cachedJournal),
+	}
 }
 
 func (p *Provider) Subscribe() (<-chan struct{}, func()) {
@@ -177,10 +202,11 @@ func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.O
 	if alerts := activeAlerts(snap); len(alerts) > 0 {
 		o.Alert = fmt.Sprintf("%d active health notice(s): %s", len(alerts), alerts[0].Detail)
 	}
+	o.Events = p.overviewEvents(context.Background())
 	return o, nil
 }
 
-func (p *Provider) Page(_ context.Context, path, rangeID, _ string) (demo.Page, error) {
+func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page, error) {
 	snap, hasSnap := p.store.Latest()
 
 	switch {
@@ -193,6 +219,10 @@ func (p *Provider) Page(_ context.Context, path, rangeID, _ string) (demo.Page, 
 		return p.systemPage(snap, hasSnap), nil
 	case path == "/health":
 		return p.healthPage(snap, hasSnap), nil
+	case path == "/config":
+		return p.configPage(), nil
+	case path == "/logs":
+		return p.logsPage(ctx, rangeID), nil
 	case path == "/settings":
 		return demo.Page{
 			Path:        "/settings",
@@ -927,6 +957,320 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 	return kpis
 }
 
+func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if p.hasConfigCache && time.Since(p.configCachedAt) < 5*time.Second {
+		return p.configCache, true
+	}
+	if p.ConfigRoot == nil {
+		return vyosconfig.Snapshot{}, false
+	}
+	snap, err := vyosconfig.LoadFromFS(p.ConfigRoot, -1)
+	if err != nil {
+		return p.configCache, p.hasConfigCache
+	}
+	p.configCache = snap
+	p.configCachedAt = time.Now()
+	p.hasConfigCache = true
+	return snap, true
+}
+
+func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.Snapshot, bool) {
+	p.cacheMu.Lock()
+	if c, ok := p.journalCache[rangeID]; ok && time.Since(c.at) < 5*time.Second {
+		p.cacheMu.Unlock()
+		return c.snap, true
+	}
+	fn := p.JournalFn
+	p.cacheMu.Unlock()
+
+	if fn == nil {
+		return logs.Snapshot{}, false
+	}
+	snap, err := fn(ctx, 150, rangeID)
+	if err != nil {
+		return logs.Snapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.journalCache == nil {
+		p.journalCache = make(map[string]cachedJournal)
+	}
+	p.journalCache[rangeID] = cachedJournal{snap: snap, at: time.Now()}
+	p.cacheMu.Unlock()
+	return snap, true
+}
+
+func (p *Provider) overviewEvents(ctx context.Context) []demo.Event {
+	var events []demo.Event
+	if cfg, ok := p.loadConfigCached(); ok && len(cfg.Commits) > 0 {
+		for _, c := range cfg.Commits {
+			if len(events) >= 2 {
+				break
+			}
+			desc := fmt.Sprintf("by %s via %s", c.User, c.Source)
+			if c.Comment != "" && c.Comment != "commit" {
+				desc += " · " + c.Comment
+			}
+			events = append(events, demo.Event{
+				Time:        c.Timestamp.Format("15:04"),
+				Kind:        "Commit " + c.Label,
+				Description: desc,
+				Status:      "info",
+			})
+		}
+	}
+	if j, ok := p.loadJournalCached(ctx, "24h"); ok {
+		for _, e := range j.Entries {
+			if len(events) >= 5 {
+				break
+			}
+			if e.Priority > 5 && len(events) >= 3 {
+				continue
+			}
+			msg := e.Message
+			if len(msg) > 90 {
+				msg = msg[:87] + "..."
+			}
+			events = append(events, demo.Event{
+				Time:        e.ShortTime,
+				Kind:        e.Unit,
+				Description: msg,
+				Status:      e.Status,
+			})
+		}
+	}
+	return events
+}
+
+func (p *Provider) configPage() demo.Page {
+	page := demo.Page{
+		Path:        "/config",
+		Title:       "Configuration",
+		Description: "Server-redacted running configuration tree, set commands, two-revision diff, and commit history.",
+		Source:      "/config/config.boot & /config/archive",
+		Sections: []demo.Section{
+			{ID: "tree", Title: "Tree", Columns: []string{"Value"}},
+			{ID: "set", Title: "Set commands", Columns: []string{"Command"}},
+			{ID: "diff", Title: "Diff", Columns: []string{"Before", "After"}},
+			{ID: "history", Title: "History", Columns: []string{"Timestamp", "User", "Source", "Comment"}},
+		},
+	}
+	cfg, ok := p.loadConfigCached()
+	if !ok {
+		page.Description = "Unable to read /config/config.boot (requires vyattacfg read access)."
+		return page
+	}
+
+	page.ConfigTree = convertConfigNodes(cfg.Root.Children, "")
+	page.SetBlock = cfg.SetBlock
+
+	treeRecords := make([]demo.Record, 0, len(cfg.Lines))
+	setRecords := make([]demo.Record, 0, len(cfg.Lines))
+	for i, l := range cfg.Lines {
+		st := "Configured"
+		val := l.Value
+		if val == "" {
+			val = "(flag)"
+		}
+		if l.Redacted {
+			st = "Redacted"
+			val = vyosconfig.RedactedValue
+		}
+		rel := inferConfigLink(l.Path)
+		id := fmt.Sprintf("cfg-%d", i)
+		treeRecords = append(treeRecords, demo.Record{
+			ID:      id,
+			Name:    l.Path,
+			Status:  st,
+			Detail:  l.Command,
+			Related: rel,
+			Values:  []string{val},
+		})
+		setRecords = append(setRecords, demo.Record{
+			ID:      id,
+			Name:    l.Path,
+			Status:  st,
+			Detail:  "Read-only VyOS set command.",
+			Related: rel,
+			Values:  []string{l.Command},
+		})
+	}
+	page.Sections[0].Records = treeRecords
+	page.Sections[1].Records = setRecords
+
+	diffRecords := make([]demo.Record, 0, len(cfg.Diff))
+	for i, d := range cfg.Diff {
+		st := d.Kind
+		if d.Redacted {
+			st = "Redacted"
+		}
+		detail := fmt.Sprintf("Compare %s → active configuration.", cfg.CompareLabel)
+		if d.Redacted {
+			detail += " Secret changed (HMAC-compared without revealing plaintext)."
+		}
+		diffRecords = append(diffRecords, demo.Record{
+			ID:      fmt.Sprintf("diff-%d", i),
+			Name:    d.Path,
+			Status:  st,
+			Detail:  detail,
+			Related: inferConfigLink(d.Path),
+			Values:  []string{d.Before, d.After},
+		})
+	}
+	page.Sections[2].Records = diffRecords
+
+	histRecords := make([]demo.Record, 0, len(cfg.Commits))
+	for _, c := range cfg.Commits {
+		st := "Archived"
+		if c.Revision == 0 {
+			st = "Latest"
+		}
+		comment := c.Comment
+		if comment == "" {
+			comment = "—"
+		}
+		histRecords = append(histRecords, demo.Record{
+			ID:      c.Label,
+			Name:    "Revision " + c.Label,
+			Status:  st,
+			Detail:  fmt.Sprintf("Committed by %s via %s at %s.", c.User, c.Source, c.TimeLabel),
+			Related: "/logs",
+			Values:  []string{c.TimeLabel, c.User, c.Source, comment},
+		})
+	}
+	page.Sections[3].Records = histRecords
+	return page
+}
+
+func convertConfigNodes(nodes []*vyosconfig.Node, parentPath string) []demo.ConfigNode {
+	out := make([]demo.ConfigNode, 0, len(nodes))
+	for _, n := range nodes {
+		cur := n.Name
+		if parentPath != "" {
+			cur = parentPath + " " + n.Name
+		}
+		cn := demo.ConfigNode{
+			Name:     n.Name,
+			Value:    n.Value,
+			Redacted: n.Redacted,
+			Href:     inferConfigLink(cur),
+		}
+		if len(n.Children) > 0 {
+			cn.Children = convertConfigNodes(n.Children, cur)
+		}
+		out = append(out, cn)
+	}
+	return out
+}
+
+func inferConfigLink(cfgPath string) string {
+	fields := strings.Fields(cfgPath)
+	if len(fields) >= 3 && fields[0] == "interfaces" {
+		if len(fields) >= 5 && (fields[3] == "vif" || fields[3] == "vif-s") {
+			return "/interfaces/" + fields[2] + "." + fields[4]
+		}
+		return "/interfaces/" + fields[2]
+	}
+	if len(fields) >= 1 {
+		switch fields[0] {
+		case "firewall":
+			return "/firewall"
+		case "protocols":
+			return "/routing"
+		case "service":
+			return "/services"
+		case "system":
+			return "/system"
+		}
+	}
+	return ""
+}
+
+func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
+	page := demo.Page{
+		Path:        "/logs",
+		Title:       "Logs & Events",
+		Description: "Live systemd journald snapshot and curated commit/fault timeline.",
+		Source:      "journalctl (allowlisted read-only) & /config/archive/commits",
+		Sections: []demo.Section{
+			{ID: "journal", Title: "Journal", Columns: []string{"Timestamp", "Unit", "Message"}},
+			{ID: "events", Title: "Timeline", Columns: []string{"Timestamp", "Category", "Detail"}},
+		},
+	}
+
+	jSnap, hasJournal := p.loadJournalCached(ctx, rangeID)
+	if hasJournal {
+		jRecords := make([]demo.Record, 0, len(jSnap.Entries))
+		for i, e := range jSnap.Entries {
+			jRecords = append(jRecords, demo.Record{
+				ID:      fmt.Sprintf("j-%d", i),
+				Name:    e.Unit,
+				Status:  e.Severity,
+				Detail:  e.Message,
+				Related: e.Related,
+				Values:  []string{e.TimeLabel, e.Unit, e.Message},
+			})
+		}
+		page.Sections[0].Records = jRecords
+		maxB := 1
+		for _, b := range jSnap.Buckets {
+			maxB = max(maxB, b)
+		}
+		page.Series = map[string]*demo.Series{
+			"journal": {
+				Title:  "Journal entries per bucket",
+				Unit:   "entries",
+				Max:    maxB,
+				Points: jSnap.Buckets,
+				Bars:   true,
+			},
+		}
+	}
+
+	// Curated timeline: config commits + warning/error/critical journal entries.
+	var timeline []demo.Record
+	if cfg, ok := p.loadConfigCached(); ok {
+		for _, c := range cfg.Commits {
+			if len(timeline) >= 15 {
+				break
+			}
+			det := fmt.Sprintf("by %s via %s", c.User, c.Source)
+			if c.Comment != "" {
+				det += " · " + c.Comment
+			}
+			timeline = append(timeline, demo.Record{
+				ID:      "commit-" + c.Label,
+				Name:    "Commit " + c.Label,
+				Status:  "Info",
+				Detail:  det,
+				Related: "/config",
+				Values:  []string{c.TimeLabel, "Configuration", det},
+			})
+		}
+	}
+	if hasJournal {
+		for i, e := range jSnap.Entries {
+			if e.Priority > 4 {
+				continue
+			}
+			timeline = append(timeline, demo.Record{
+				ID:      fmt.Sprintf("evt-%d", i),
+				Name:    e.Unit,
+				Status:  e.Severity,
+				Detail:  e.Message,
+				Related: e.Related,
+				Values:  []string{e.TimeLabel, e.Severity, e.Message},
+			})
+			if len(timeline) >= 40 {
+				break
+			}
+		}
+	}
+	page.Sections[1].Records = timeline
+	return page
+}
+
 func unimplementedPage(path string) (demo.Page, bool) {
 	titles := map[string]string{
 		"/clients":       "Traffic & Clients",
@@ -938,8 +1282,6 @@ func unimplementedPage(path string) (demo.Page, bool) {
 		"/topology":      "Topology",
 		"/services":      "Services",
 		"/dataplane":     "Dataplane (ASK2)",
-		"/config":        "Configuration",
-		"/logs":          "Logs & Events",
 		"/diagnostics":   "Diagnostics",
 	}
 	title, ok := titles[path]
@@ -949,7 +1291,7 @@ func unimplementedPage(path string) (demo.Page, bool) {
 	return demo.Page{
 		Path:        path,
 		Title:       title,
-		Description: "Live collector not yet wired for this view (Vertical Slice #1 covers Overview, Interfaces, System, and Health).",
+		Description: "Live collector not yet wired for this view (Overview, Interfaces, System, Health, Configuration, and Logs are live).",
 		Source:      "Not yet collected",
 		Sections: []demo.Section{
 			{ID: "overview", Title: "Overview", Columns: []string{"Status"}},

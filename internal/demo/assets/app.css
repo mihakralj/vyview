@@ -428,6 +428,86 @@ html[data-rail="collapsed"] .rail nav a {
   border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
 }
 
+.config-tree {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 560px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.config-branch {
+  margin: 2px 0;
+}
+
+.config-branch > summary {
+  cursor: pointer;
+  list-style-position: outside;
+  padding: 1px 0;
+  color: var(--text);
+}
+
+.config-branch > summary a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.config-children {
+  margin-left: 16px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.config-leaf {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.config-key {
+  color: var(--text-muted);
+}
+
+.config-val {
+  color: var(--text);
+}
+
+.config-redacted {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.config-block {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  max-height: 520px;
+  overflow: auto;
+  white-space: pre;
+}
+
+.copy-set-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.copy-set-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .content {
   max-width: 1600px;
   margin: auto;

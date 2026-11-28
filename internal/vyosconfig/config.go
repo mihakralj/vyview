@@ -1,0 +1,532 @@
+package vyosconfig
+
+import (
+	"bufio"
+	"compress/gzip"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	RedactedValue = "[REDACTED]"
+	ChangedSecret = "•••••• (changed)"
+)
+
+var (
+	bootKeyOnce sync.Once
+	bootHMACKey []byte
+)
+
+func hmacKey() []byte {
+	bootKeyOnce.Do(func() {
+		bootHMACKey = make([]byte, 32)
+		_, _ = rand.Read(bootHMACKey)
+	})
+	return bootHMACKey
+}
+
+func secretDigest(pathKey, rawVal string) string {
+	mac := hmac.New(sha256.New, hmacKey())
+	mac.Write([]byte(pathKey))
+	mac.Write([]byte{0})
+	mac.Write([]byte(rawVal))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// Node represents a block or leaf in VyOS's hierarchical config.boot tree.
+// Secrets are replaced with "[REDACTED]" during parsing and never retained in plaintext.
+type Node struct {
+	Name     string
+	Value    string // non-empty for leaf values
+	Redacted bool
+	hmacTag  string // per-boot keyed HMAC of raw secret for diff comparison only
+	Children []*Node
+}
+
+// SetLine is a single flattened `set ...` command derived from the redacted tree.
+type SetLine struct {
+	Path     string
+	Command  string
+	Value    string
+	Redacted bool
+	hmacTag  string
+}
+
+// CommitRecord represents one entry from /config/archive/commits.
+type CommitRecord struct {
+	Revision  int // 0 = latest archive (config.boot.0.gz), 1 = previous, ...
+	Label     string
+	Timestamp time.Time
+	TimeLabel string
+	User      string
+	Source    string
+	Comment   string
+}
+
+// DiffEntry represents a line-level change between two redacted configurations.
+type DiffEntry struct {
+	Kind     string // "Added", "Removed", "Changed"
+	Path     string
+	Before   string
+	After    string
+	Redacted bool
+}
+
+// Snapshot holds the active redacted config, flattened set commands, commit history,
+// and an optional two-revision diff.
+type Snapshot struct {
+	Root         *Node
+	Lines        []SetLine
+	SetBlock     string
+	Commits      []CommitRecord
+	CompareRev   int // -1 if no prior revision available
+	CompareLabel string
+	Diff         []DiffEntry
+}
+
+// Parse parses VyOS config.boot text and redacts all 19 secret classes on load.
+func Parse(text string) *Node {
+	root := &Node{Name: "root"}
+	stack := []*Node{root}
+	inBlockComment := false
+
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if inBlockComment {
+			if idx := strings.Index(line, "*/"); idx >= 0 {
+				line = strings.TrimSpace(line[idx+2:])
+				inBlockComment = false
+			} else {
+				continue
+			}
+		}
+		for strings.HasPrefix(line, "/*") {
+			if idx := strings.Index(line, "*/"); idx >= 0 {
+				line = strings.TrimSpace(line[idx+2:])
+			} else {
+				inBlockComment = true
+				line = ""
+				break
+			}
+		}
+		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Strip trailing inline /* ... */ comments
+		if idx := strings.Index(line, "/*"); idx >= 0 {
+			if end := strings.Index(line[idx:], "*/"); end >= 0 {
+				line = strings.TrimSpace(line[:idx] + " " + line[idx+end+2:])
+			}
+		}
+		if line == "" {
+			continue
+		}
+		if line == "}" {
+			if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
+			}
+			continue
+		}
+		parent := stack[len(stack)-1]
+		if strings.HasSuffix(line, "{") {
+			head := strings.TrimSpace(strings.TrimSuffix(line, "{"))
+			// Check if block name itself contains a secret (e.g. `community public {` or `key "..." {`)
+			tokens := splitTokens(head)
+			pathSegs := ancestorPath(stack)
+			displayName := head
+			redacted := false
+			var tag string
+			if len(tokens) >= 2 && isSecretKey(pathSegs, tokens[0]) {
+				tag = secretDigest(strings.Join(append(pathSegs, tokens[0]), " "), strings.Join(tokens[1:], " "))
+				displayName = tokens[0] + " " + RedactedValue
+				redacted = true
+			}
+			child := &Node{Name: displayName, Redacted: redacted, hmacTag: tag}
+			parent.Children = append(parent.Children, child)
+			stack = append(stack, child)
+			continue
+		}
+		// Leaf statement: either flag (`disable`) or `key value`
+		tokens := splitTokens(line)
+		if len(tokens) == 0 {
+			continue
+		}
+		key := tokens[0]
+		rawVal := ""
+		if len(tokens) > 1 {
+			rawVal = strings.Join(tokens[1:], " ")
+		}
+		pathSegs := ancestorPath(stack)
+		fullKey := strings.Join(append(pathSegs, key), " ")
+		redacted := rawVal != "" && isSecretLeaf(pathSegs, key, rawVal)
+		val := rawVal
+		var tag string
+		if redacted {
+			val = RedactedValue
+			tag = secretDigest(fullKey, rawVal)
+		}
+		parent.Children = append(parent.Children, &Node{
+			Name:     key,
+			Value:    val,
+			Redacted: redacted,
+			hmacTag:  tag,
+		})
+	}
+	return root
+}
+
+// Flatten turns a redacted config AST into canonical VyOS `set ...` commands.
+func Flatten(root *Node) ([]SetLine, string) {
+	if root == nil {
+		return nil, ""
+	}
+	var lines []SetLine
+	var walk func(n *Node, prefix []string)
+	walk = func(n *Node, prefix []string) {
+		for _, ch := range n.Children {
+			if len(ch.Children) > 0 {
+				walk(ch, append(prefix, ch.Name))
+				continue
+			}
+			p := strings.Join(append(append([]string(nil), prefix...), ch.Name), " ")
+			cmd := "set " + p
+			if ch.Value != "" {
+				if ch.Redacted {
+					cmd += " '" + RedactedValue + "'"
+				} else {
+					cmd += " " + quoteSetVal(ch.Value)
+				}
+			}
+			lines = append(lines, SetLine{
+				Path:     p,
+				Command:  cmd,
+				Value:    ch.Value,
+				Redacted: ch.Redacted,
+				hmacTag:  ch.hmacTag,
+			})
+		}
+	}
+	walk(root, nil)
+	var b strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l.Command)
+	}
+	return lines, b.String()
+}
+
+// Diff compares two redacted flattened configurations. Secret changes compare
+// per-boot HMAC digests so they render strictly as "•••••• (changed)".
+func Diff(before, after []SetLine) []DiffEntry {
+	bMap := make(map[string][]SetLine, len(before))
+	aMap := make(map[string][]SetLine, len(after))
+	keySet := make(map[string]struct{}, len(before)+len(after))
+	for _, l := range before {
+		bMap[l.Path] = append(bMap[l.Path], l)
+		keySet[l.Path] = struct{}{}
+	}
+	for _, l := range after {
+		aMap[l.Path] = append(aMap[l.Path], l)
+		keySet[l.Path] = struct{}{}
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var out []DiffEntry
+	for _, k := range keys {
+		bs := bMap[k]
+		as := aMap[k]
+		if len(bs) == 0 {
+			for _, a := range as {
+				val := displayVal(a)
+				out = append(out, DiffEntry{Kind: "Added", Path: k, Before: "—", After: val, Redacted: a.Redacted})
+			}
+			continue
+		}
+		if len(as) == 0 {
+			for _, b := range bs {
+				val := displayVal(b)
+				out = append(out, DiffEntry{Kind: "Removed", Path: k, Before: val, After: "—", Redacted: b.Redacted})
+			}
+			continue
+		}
+		// Single-valued path comparison
+		if len(bs) == 1 && len(as) == 1 {
+			b, a := bs[0], as[0]
+			if b.Redacted || a.Redacted {
+				if b.hmacTag != a.hmacTag {
+					out = append(out, DiffEntry{Kind: "Changed", Path: k, Before: RedactedValue, After: ChangedSecret, Redacted: true})
+				}
+				continue
+			}
+			if b.Value != a.Value {
+				out = append(out, DiffEntry{Kind: "Changed", Path: k, Before: displayVal(b), After: displayVal(a)})
+			}
+			continue
+		}
+		// Multi-valued leaf comparison (e.g. multiple addresses or interfaces)
+		bVals := make([]string, len(bs))
+		aVals := make([]string, len(as))
+		for i, x := range bs {
+			bVals[i] = x.Value + "|" + x.hmacTag
+		}
+		for i, x := range as {
+			aVals[i] = x.Value + "|" + x.hmacTag
+		}
+		for i, x := range bs {
+			if !slices.Contains(aVals, bVals[i]) {
+				out = append(out, DiffEntry{Kind: "Removed", Path: k, Before: displayVal(x), After: "—", Redacted: x.Redacted})
+			}
+		}
+		for i, x := range as {
+			if !slices.Contains(bVals, aVals[i]) {
+				out = append(out, DiffEntry{Kind: "Added", Path: k, Before: "—", After: displayVal(x), Redacted: x.Redacted})
+			}
+		}
+	}
+	return out
+}
+
+// ParseCommits decodes VyOS /config/archive/commits (`|<unix>|<user>|<via>|<comment>|`).
+func ParseCommits(text string) []CommitRecord {
+	var commits []CommitRecord
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	rev := 0
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(strings.Trim(line, "|"), "|")
+		if len(parts) < 3 {
+			continue
+		}
+		tsInt, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+		if err != nil {
+			continue
+		}
+		ts := time.Unix(tsInt, 0).UTC()
+		user := strings.TrimSpace(parts[1])
+		via := strings.TrimSpace(parts[2])
+		comment := ""
+		if len(parts) >= 4 {
+			comment = strings.TrimSpace(parts[3])
+		}
+		commits = append(commits, CommitRecord{
+			Revision:  rev,
+			Label:     fmt.Sprintf("r%d", rev),
+			Timestamp: ts,
+			TimeLabel: ts.Format("2006-01-02 15:04:05 UTC"),
+			User:      user,
+			Source:    formatCommitSource(via),
+			Comment:   comment,
+		})
+		rev++
+	}
+	return commits
+}
+
+// LoadFromFS reads active /config/config.boot, /config/archive/commits, and compares
+// against archived revision `compareRev` (defaulting to 1 if present, else 0).
+func LoadFromFS(root fs.FS, compareRev int) (Snapshot, error) {
+	activeRaw, err := fs.ReadFile(root, "config/config.boot")
+	if err != nil {
+		return Snapshot{}, err
+	}
+	tree := Parse(string(activeRaw))
+	lines, setBlock := Flatten(tree)
+
+	var commits []CommitRecord
+	if cData, err := fs.ReadFile(root, "config/archive/commits"); err == nil {
+		commits = ParseCommits(string(cData))
+	}
+
+	snap := Snapshot{
+		Root:       tree,
+		Lines:      lines,
+		SetBlock:   setBlock,
+		Commits:    commits,
+		CompareRev: -1,
+	}
+
+	// Pick comparison revision: requested rev, or r1 (previous commit) if available, else r0.
+	targetRev := compareRev
+	if targetRev < 0 {
+		if len(commits) > 1 {
+			targetRev = 1
+		} else if len(commits) == 1 {
+			targetRev = 0
+		}
+	}
+	if targetRev >= 0 {
+		if priorText, err := readGzipFile(root, path.Join("config/archive", fmt.Sprintf("config.boot.%d.gz", targetRev))); err == nil {
+			priorTree := Parse(priorText)
+			priorLines, _ := Flatten(priorTree)
+			snap.CompareRev = targetRev
+			snap.CompareLabel = fmt.Sprintf("r%d", targetRev)
+			snap.Diff = Diff(priorLines, lines)
+		}
+	}
+	return snap, nil
+}
+
+func readGzipFile(root fs.FS, name string) (string, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return "", err
+	}
+	defer gz.Close()
+	data, err := io.ReadAll(io.LimitReader(gz, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// isSecretLeaf implements the 19-class VyOS secret redaction rules.
+func isSecretLeaf(ancestors []string, key, rawVal string) bool {
+	if isSecretKey(ancestors, key) {
+		return true
+	}
+	upperPath := strings.ToUpper(strings.Join(ancestors, " ") + " " + key)
+	// Heuristic container / env / generic token checks
+	if strings.Contains(upperPath, "ENVIRONMENT") {
+		for _, tok := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH_KEY", "PSK", "PASSPHRASE"} {
+			if strings.Contains(upperPath, tok) {
+				return true
+			}
+		}
+	}
+	// Detect PEM private key blobs anywhere
+	if strings.Contains(rawVal, "PRIVATE KEY") {
+		return true
+	}
+	return false
+}
+
+func isSecretKey(ancestors []string, key string) bool {
+	lk := strings.ToLower(key)
+	switch lk {
+	case "encrypted-password", "plaintext-password", "password", "passwd",
+		"private-key", "preshared-key", "pre-shared-secret", "psk",
+		"shared-secret", "secret", "passphrase", "jwt-secret", "api-key",
+		"token", "auth-key", "md5-key", "privacy-key", "community":
+		return true
+	}
+	pathStr := strings.ToLower(strings.Join(ancestors, " "))
+	if lk == "key" {
+		for _, ctx := range []string{"api", "http-api", "graphql", "ssh", "pki", "ipsec", "wireguard", "openvpn", "authentication", "bgp", "ospf", "bfd", "vrrp", "snmp", "radius", "tacacs", "ddns", "dynamic", "dns", "wifi", "wireless", "wpa", "pppoe"} {
+			if strings.Contains(pathStr, ctx) {
+				return true
+			}
+		}
+	}
+	if lk == "value" && (strings.Contains(pathStr, "environment") || strings.Contains(pathStr, "secret")) {
+		for _, tok := range []string{"secret", "token", "password", "passwd", "key", "psk", "passphrase", "credential"} {
+			if strings.Contains(pathStr, tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func ancestorPath(stack []*Node) []string {
+	out := make([]string, 0, len(stack))
+	for _, n := range stack[1:] {
+		out = append(out, n.Name)
+	}
+	return out
+}
+
+func splitTokens(line string) []string {
+	var tokens []string
+	var cur strings.Builder
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+			if c == '\\' && i+1 < len(line) {
+				i++
+				cur.WriteByte(line[i])
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == ' ' || c == '\t' {
+			if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func quoteSetVal(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `\'`) + "'"
+}
+
+func displayVal(l SetLine) string {
+	if l.Redacted {
+		return RedactedValue
+	}
+	if l.Value == "" {
+		return "(flag)"
+	}
+	return l.Value
+}
+
+func formatCommitSource(via string) string {
+	switch strings.ToLower(via) {
+	case "cli":
+		return "CLI"
+	case "vyos-boot-config-loader", "boot":
+		return "Boot"
+	case "api", "http-api", "graphql":
+		return "API"
+	case "mcp":
+		return "MCP"
+	default:
+		if via == "" {
+			return "System"
+		}
+		return via
+	}
+}
