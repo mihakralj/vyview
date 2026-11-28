@@ -1,6 +1,8 @@
 package probe
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	vyexec "github.com/mihakralj/vyview/internal/exec"
@@ -22,7 +26,9 @@ var ErrUnavailable = errors.New("vyview-probe unavailable")
 
 // Server exposes strictly read-only privileged telemetry endpoints over a UNIX domain socket.
 type Server struct {
-	ConntrackPath string // defaults to /proc/net/nf_conntrack
+	ConntrackPath string   // defaults to /proc/net/nf_conntrack
+	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
+	VerifyFn      func(ctx context.Context, user, pass string) error
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -125,7 +131,78 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, ParseEthtoolModule(iface, string(raw)))
 	})
+	mux.HandleFunc("POST /v1/auth", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		req.Username = strings.TrimSpace(req.Username)
+		allowed := s.AllowedGroups
+		if len(allowed) == 0 {
+			allowed = []string{"vyattacfg", "vyattaop", "sudo", "adm"}
+		}
+		verifyFn := s.VerifyFn
+		if verifyFn == nil {
+			verifyFn = vyexec.VerifyUnixPassword
+			if !userInAllowedGroups(req.Username, allowed) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		if err := verifyFn(r.Context(), req.Username, req.Password); err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "user": req.Username})
+	})
 	return mux
+}
+
+func userInAllowedGroups(username string, allowed []string) bool {
+	if username == "" {
+		return false
+	}
+	// Resolve primary GID from /etc/passwd and supplementary memberships from /etc/group.
+	var primaryGID string
+	if f, err := os.Open("/etc/passwd"); err == nil {
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			parts := strings.Split(sc.Text(), ":")
+			if len(parts) >= 4 && parts[0] == username {
+				primaryGID = parts[3]
+				break
+			}
+		}
+		_ = f.Close()
+	}
+	if primaryGID == "" {
+		return false
+	}
+	f, err := os.Open("/etc/group")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		parts := strings.Split(sc.Text(), ":")
+		if len(parts) < 4 || !slices.Contains(allowed, parts[0]) {
+			continue
+		}
+		if parts[2] == primaryGID {
+			return true
+		}
+		for _, member := range strings.Split(parts[3], ",") {
+			if strings.TrimSpace(member) == username {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Client queries a local vyview-probe instance over a UNIX domain socket.
@@ -196,4 +273,29 @@ func (c *Client) Module(ctx context.Context, iface string) (ModuleInfo, error) {
 	var out ModuleInfo
 	err := c.getJSON(ctx, "/v1/module?iface="+url.QueryEscape(iface), &out)
 	return out, err
+}
+
+// VerifyAuth delegates OS password + operator-group verification to vyview-probe.
+func (c *Client) VerifyAuth(ctx context.Context, username, password string) error {
+	body, err := json.Marshal(struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{Username: username, Password: password})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://probe/v1/auth", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("invalid credentials")
+	}
+	return nil
 }

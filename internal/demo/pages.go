@@ -21,9 +21,11 @@ type Provider interface {
 // ShellMeta allows a Provider (such as the live on-box adapter) to supply real router
 // identity and live mode chrome labels without breaking the default demo Fixtures.
 type ShellMeta struct {
-	Live     bool
-	Hostname string
-	Footer   string
+	Live       bool
+	Hostname   string
+	Footer     string
+	User       string
+	LogoutCSRF string
 }
 
 // MetaProvider is optionally implemented by live providers to customize shell chrome.
@@ -176,6 +178,7 @@ type Shell struct {
 	Scenario, RangeID, Theme, Heading string
 	Live                              bool
 	Hostname, Footer                  string
+	User, LogoutCSRF                  string
 	Nav, Mobile                       []NavItem
 	SearchURL, Home                   string
 }
@@ -202,7 +205,7 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 		}
 	}
 	s := Shell{Scenario: scenario, RangeID: rangeID, Theme: theme, Heading: heading,
-		Live: meta.Live, Hostname: host, Footer: footer,
+		Live: meta.Live, Hostname: host, Footer: footer, User: meta.User, LogoutCSRF: meta.LogoutCSRF,
 		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
 	for _, dest := range destinations {

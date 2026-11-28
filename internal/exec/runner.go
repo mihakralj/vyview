@@ -26,6 +26,7 @@ var (
 	TCPath         = "/usr/sbin/tc"
 	WGPath         = "/usr/bin/wg"
 	EthtoolPath    = "/usr/sbin/ethtool"
+	UnixChkpwdPath = "/usr/sbin/unix_chkpwd"
 )
 
 // RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
@@ -99,6 +100,49 @@ func RunEthtoolModule(ctx context.Context, iface string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid interface name %q", iface)
 	}
 	return runAllowlisted(ctx, EthtoolPath, []string{"-m", iface})
+}
+
+// VerifyUnixPassword validates a local Linux/VyOS account password via
+// /usr/sbin/unix_chkpwd without CGO or shell invocation. The password is sent
+// solely over stdin (null-terminated) and never appears in argv or logs.
+func VerifyUnixPassword(ctx context.Context, username, password string) error {
+	if !isSafeUsername(username) {
+		return errors.New("invalid username")
+	}
+	if len(password) == 0 || len(password) > 512 || bytes.IndexByte([]byte(password), 0) >= 0 {
+		return errors.New("invalid password")
+	}
+	runCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, UnixChkpwdPath, username, "nonull")
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/sbin:/sbin:/usr/bin:/bin"}
+	cmd.Stdin = bytes.NewReader(append([]byte(password), 0))
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		return errors.New("authentication failed")
+	}
+	return nil
+}
+
+func isSafeUsername(name string) bool {
+	if len(name) == 0 || len(name) > 32 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if i == 0 {
+			if !((c >= 'a' && c <= 'z') || c == '_') {
+				return false
+			}
+		} else {
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isSafeIfaceName(name string) bool {

@@ -12,8 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/live"
+	"github.com/mihakralj/vyview/internal/metrics"
 	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
@@ -22,9 +24,10 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
-	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview/web.sock)")
+	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
 	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
+	authMode := flag.String("auth", "off", "authentication mode in live mode: off, vyos (VyOS OS login + trusted-proxy mTLS), or mtls")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
 	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
@@ -99,14 +102,43 @@ func main() {
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
 		prov := live.NewProviderWithHub(ringStore, hub)
+		var pc *probe.Client
 		if *probeSock != "" && *probeSock != "none" {
-			prov.Probe = probe.NewClient(*probeSock)
+			pc = probe.NewClient(*probeSock)
+			prov.Probe = pc
 		}
-		handler, err = demo.HandlerWithProvider(prov)
+		uiHandler, err := demo.HandlerWithProvider(prov)
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}
-		log.Printf("Live read-only telemetry (%s interval, SSE enabled): %s", *interval, listenDesc)
+		rootMux := http.NewServeMux()
+		rootMux.Handle("GET /metrics", metrics.Handler(ringStore, pc))
+		rootMux.Handle("/", uiHandler)
+		handler = rootMux
+
+		switch *authMode {
+		case "off":
+		case "vyos", "mtls":
+			host := "vyos"
+			if snap, ok := ringStore.Latest(); ok && snap.System.Hostname != "" {
+				host = snap.System.Hostname
+			}
+			var verifyFn auth.Verifier
+			if pc != nil {
+				verifyFn = pc.VerifyAuth
+			}
+			mgr := auth.NewManager(auth.Config{
+				Mode:       *authMode,
+				TrustProxy: *unixSock != "",
+				Hostname:   host,
+				Verify:     verifyFn,
+			})
+			handler = mgr.Wrap(handler)
+			log.Printf("Authentication enabled: mode=%s trustProxy=%v", *authMode, *unixSock != "")
+		default:
+			log.Fatalf("unknown -auth %q (expected off, vyos, or mtls)", *authMode)
+		}
+		log.Printf("Live read-only telemetry (%s interval, SSE + /metrics enabled): %s", *interval, listenDesc)
 	default:
 		log.Fatalf("unknown -mode %q (expected demo, live, or probe)", *mode)
 	}

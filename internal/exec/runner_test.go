@@ -26,6 +26,20 @@ func TestRunEthtoolRejectsUnsafeInterface(t *testing.T) {
 	}
 }
 
+func TestVerifyUnixPasswordRejectsBadInput(t *testing.T) {
+	for _, u := range []string{"", "Root", "../etc", "vyos;id", "-flag"} {
+		if err := VerifyUnixPassword(context.Background(), u, "secret"); err == nil {
+			t.Errorf("expected error for unsafe username %q", u)
+		}
+	}
+	if err := VerifyUnixPassword(context.Background(), "vyos", ""); err == nil {
+		t.Error("expected error for empty password")
+	}
+	if err := VerifyUnixPassword(context.Background(), "vyos", "bad\x00pw"); err == nil {
+		t.Error("expected error for null byte in password")
+	}
+}
+
 func TestRunAllowlistedMissingBinary(t *testing.T) {
 	if _, err := runAllowlisted(context.Background(), "/nonexistent/vyview-missing-bin", nil); err == nil {
 		t.Fatal("expected error for missing binary")

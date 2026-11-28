@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/logs"
@@ -102,15 +103,17 @@ func (p *Provider) LatestTick(_ context.Context) (any, bool) {
 	return p.store.LatestTick()
 }
 
-func (p *Provider) Meta(_ context.Context) demo.ShellMeta {
+func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	host := "vyos"
 	if snap, ok := p.store.Latest(); ok && snap.System.Hostname != "" {
 		host = snap.System.Hostname
 	}
 	return demo.ShellMeta{
-		Live:     true,
-		Hostname: host,
-		Footer:   fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+		Live:       true,
+		Hostname:   host,
+		Footer:     fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+		User:       auth.UserFromContext(ctx),
+		LogoutCSRF: auth.CSRFFromContext(ctx),
 	}
 }
 
