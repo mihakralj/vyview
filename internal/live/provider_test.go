@@ -190,8 +190,15 @@ func TestLiveSSEPatchStream(t *testing.T) {
 		t.Fatalf("expected text/event-stream, got %q", ct)
 	}
 	body := rec.Body.String()
-	if strings.Count(body, "event: patch") < 2 || !strings.Contains(body, "eth0") {
-		t.Fatalf("expected initial + ticked SSE patch events containing eth0, got: %q", body[:min(len(body), 300)])
+	if strings.Count(body, "event: tick") < 2 || !strings.Contains(body, "event: patch") || !strings.Contains(body, "eth0") {
+		t.Fatalf("expected SSE patch + tick events containing eth0, got: %q", body[:min(len(body), 400)])
+	}
+
+	// Verify /api/series returns native uPlot columnar JSON.
+	serRec := httptest.NewRecorder()
+	handler.ServeHTTP(serRec, httptest.NewRequest("GET", "/api/series?metric=iface:eth0&range=live", nil))
+	if serRec.Code != http.StatusOK || !strings.Contains(serRec.Body.String(), `"metric":"iface:eth0"`) || !strings.Contains(serRec.Body.String(), `"unit":"bps"`) {
+		t.Fatalf("unexpected /api/series response: %d %s", serRec.Code, serRec.Body.String())
 	}
 }
 

@@ -6,6 +6,7 @@ check: css
 css:
 	npm run check:css
 	npm run build:demo:css
+	npm run build:charts
 
 icons-free:
 	node scripts/build-icons.js free

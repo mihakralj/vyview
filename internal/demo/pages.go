@@ -37,6 +37,13 @@ type StreamProvider interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
+// SeriesProvider is optionally implemented by live providers to serve columnar
+// JSON time-series (/api/series) and lightweight live SSE tick frames for <vy-chart>.
+type SeriesProvider interface {
+	QuerySeries(ctx context.Context, metric, rangeID string) (any, bool)
+	LatestTick(ctx context.Context) (any, bool)
+}
+
 type Fixtures struct{}
 
 func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {
@@ -109,6 +116,8 @@ type Series struct {
 	Bars        bool
 	TX          []int
 	Annotation  string
+	Metric      string // optional live <vy-chart> metric key, e.g. "iface:eth3", "sys:cpu"
+	Mode        string // optional live <vy-chart> mode: "dual", "mirrored", "line"
 }
 
 type SeriesView struct {
@@ -194,10 +203,10 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 	}
 	s := Shell{Scenario: scenario, RangeID: rangeID, Theme: theme, Heading: heading,
 		Live: meta.Live, Hostname: host, Footer: footer,
-		SearchURL: viewURL("/search", scenario, rangeID, "scoutTheme", theme),
-		Home:      viewURL("/", scenario, rangeID, "scoutTheme", theme)}
+		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
+		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
 	for _, dest := range destinations {
-		item := NavItem{dest.Title, viewURL(dest.Path, scenario, rangeID, "scoutTheme", theme), dest.Icon,
+		item := NavItem{dest.Title, viewURLMode(meta.Live, dest.Path, scenario, rangeID, "scoutTheme", theme), dest.Icon,
 			path == dest.Path || (dest.Path != "/" && strings.HasPrefix(path, dest.Path+"/"))}
 		s.Nav = append(s.Nav, item)
 		switch dest.Path {
@@ -293,11 +302,19 @@ type ZoneRow struct {
 }
 
 func viewURL(path, scenario, rangeID string, pairs ...string) string {
+	return viewURLMode(false, path, scenario, rangeID, pairs...)
+}
+
+func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) string {
 	q := url.Values{}
-	if scenario != "warning" {
+	if !live && scenario != "warning" {
 		q.Set("scenario", scenario)
 	}
-	if rangeID != "24h" {
+	defaultRange := "24h"
+	if live {
+		defaultRange = "live"
+	}
+	if rangeID != "" && rangeID != defaultRange {
 		q.Set("range", rangeID)
 	}
 	for i := 0; i < len(pairs); i += 2 {
@@ -314,7 +331,7 @@ func viewURL(path, scenario, rangeID string, pairs ...string) string {
 func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	scenario, rangeID, theme := shared.Scenario, shared.RangeID, shared.Theme
 	link := func(path string, pairs ...string) string {
-		return viewURL(path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
+		return viewURLMode(shared.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 	}
 	v := PageView{Shell: shared, Page: page, TabID: query.Get("tab"),
 		Query: strings.TrimSpace(query.Get("q")), Sort: query.Get("sort"), SelectedID: query.Get("sel")}
@@ -545,26 +562,36 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			}
 		}
 	}
-	if series := page.Series[v.TabID]; series != nil && series.Max > 0 && len(series.Points) > 1 {
+	rangeChoices := []string{"1h", "6h", "24h", "7d"}
+	if shared.Live {
+		rangeChoices = []string{"live", "1h", "6h", "24h", "7d"}
+	}
+	if series := page.Series[v.TabID]; series != nil && ((series.Max > 0 && len(series.Points) > 1) || (shared.Live && series.Metric != "")) {
 		chart := &SeriesView{Series: *series, Range: rangeID}
-		if series.Bars {
-			width := 720.0 / float64(len(series.Points))
-			for i, value := range series.Points {
-				height := 180 * float64(value) / float64(series.Max)
-				chart.Columns = append(chart.Columns, ChartBar{40 + float64(i)*width + width/4, 200 - height, width / 2, height})
-			}
-		} else {
-			if len(series.TX) == len(series.Points) {
-				chart.Path = mirroredPath(series.Points, series.Max, false)
-				chart.TXPath = mirroredPath(series.TX, series.Max, true)
-				chart.MarkerX = 400
+		if series.Max > 0 && len(series.Points) > 1 {
+			if series.Bars {
+				width := 720.0 / float64(len(series.Points))
+				for i, value := range series.Points {
+					height := 180 * float64(value) / float64(series.Max)
+					chart.Columns = append(chart.Columns, ChartBar{40 + float64(i)*width + width/4, 200 - height, width / 2, height})
+				}
 			} else {
-				chart.Path = pathForValues(series.Points, series.Max)
+				if len(series.TX) == len(series.Points) {
+					chart.Path = mirroredPath(series.Points, series.Max, false)
+					chart.TXPath = mirroredPath(series.TX, series.Max, true)
+					chart.MarkerX = 400
+				} else {
+					chart.Path = pathForValues(series.Points, series.Max)
+				}
 			}
 		}
-		for _, option := range []string{"1h", "6h", "24h", "7d"} {
-			chart.Options = append(chart.Options, NavItem{Title: option,
-				Href: viewURL(page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "sel", v.SelectedID, "scoutTheme", theme), Current: option == rangeID})
+		for _, option := range rangeChoices {
+			label := option
+			if option == "live" {
+				label = "Live (5m)"
+			}
+			chart.Options = append(chart.Options, NavItem{Title: label,
+				Href: viewURLMode(shared.Live, page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "sel", v.SelectedID, "scoutTheme", theme), Current: option == rangeID})
 		}
 		v.Chart = chart
 	}
@@ -579,8 +606,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		return v, err
 	}
 	if heatmap != nil && v.Chart == nil {
-		for _, option := range []string{"1h", "6h", "24h", "7d"} {
-			heatmap.Options = append(heatmap.Options, NavItem{Title: option,
+		for _, option := range rangeChoices {
+			label := option
+			if option == "live" {
+				label = "Live (5m)"
+			}
+			heatmap.Options = append(heatmap.Options, NavItem{Title: label,
 				Href: viewURL(page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "scoutTheme", theme), Current: option == rangeID})
 		}
 	}

@@ -145,6 +145,12 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       es = new EventSource(streamURL)
       es.addEventListener('open', () => setBadge('Live', true))
       es.addEventListener('error', () => setBadge('Reconnecting…', false))
+      es.addEventListener('tick', (event) => {
+        try {
+          const detail = JSON.parse(event.data)
+          window.dispatchEvent(new CustomEvent('vyview:tick', { detail }))
+        } catch {}
+      })
       es.addEventListener('patch', (event) => {
         const active = document.activeElement
         if (active && main.contains(active) && active.matches('input, select, textarea')) {
@@ -160,7 +166,19 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const openDetails = Array.from(main.querySelectorAll('details')).map((el) => el.open)
         const tableWrap = main.querySelector('.table-wrap')
         const scrollLeft = tableWrap ? tableWrap.scrollLeft : 0
-        main.innerHTML = payload.html
+        // Preserve mounted <vy-chart> instances across DOM patches so uPlot
+        // canvases keep streaming smoothly without flicker or losing zoom.
+        const keptCharts = new Map()
+        main.querySelectorAll('vy-chart[id]').forEach((el) => keptCharts.set(el.id, el))
+        const tmp = document.createElement('div')
+        tmp.innerHTML = payload.html
+        keptCharts.forEach((existing, id) => {
+          const nextEl = tmp.querySelector(`vy-chart[id="${CSS.escape(id)}"]`)
+          if (nextEl && nextEl.dataset.metric === existing.dataset.metric && nextEl.dataset.range === existing.dataset.range) {
+            nextEl.replaceWith(existing)
+          }
+        })
+        main.replaceChildren(...tmp.childNodes)
         const nextDetails = main.querySelectorAll('details')
         openDetails.forEach((isOpen, idx) => {
           if (isOpen && nextDetails[idx]) nextDetails[idx].open = true

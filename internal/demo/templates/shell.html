@@ -21,6 +21,8 @@
   <script>{{template "theme-script"}}</script>
   <link rel="stylesheet" href="/assets/utilities.css">
   <link rel="stylesheet" href="/assets/app.css">
+  {{if .Live}}<link rel="stylesheet" href="/assets/uplot.css">
+  <script src="/assets/vy-chart.js" defer></script>{{end}}
   <script src="/assets/app.js" defer></script>
 </head>
 <body{{if .Live}} data-live="true"{{end}}>

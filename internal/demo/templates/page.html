@@ -41,10 +41,15 @@
       {{with .Chart}}
       <section class="card analytics" aria-labelledby="sample-title">
         <div class="card-heading">
-          <h2 id="sample-title">{{.Title}} · {{.Unit}}</h2>
+          <h2 id="sample-title">{{.Title}}{{if not (and $.Shell.Live .Metric)}} · {{.Unit}}{{end}}</h2>
           <nav class="range" aria-label="Chart range">{{range .Options}}<a href="{{.Href}}" {{if
               .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
         </div>
+        {{if and $.Shell.Live .Metric}}
+        <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="220">
+          {{if .Path}}<svg class="chart detail-chart" viewBox="0 0 800 220" role="img" aria-label="{{.Title}}"><path class="chart-rx" d="{{.Path}}"></path>{{if .TXPath}}<path class="chart-tx" d="{{.TXPath}}"></path>{{end}}</svg>{{else}}<p class="empty">Connecting to live stream…</p>{{end}}
+        </vy-chart>
+        {{else}}
         {{if .TXPath}}<div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i
               class="legend-dot tx"></i> Transmit</span><span>{{.Annotation}} · illustrative</span></div>{{end}}
         <svg class="chart detail-chart" viewBox="0 0 800 220" role="img" aria-labelledby="sample-title sample-desc">
@@ -64,7 +69,26 @@
             {{.Unit}}</p>
           <ol class="sample-list">{{range .TX}}<li>{{.}} {{$.Chart.Unit}}</li>{{end}}</ol>{{end}}
         </details>
+        {{end}}
       </section>
+      {{end}}
+      {{if and .Shell.Live (eq .Path `/system`) (eq .TabID `resources`)}}
+      <div class="live-charts-grid">
+        <section class="card analytics" aria-labelledby="power-chart-title">
+          <div class="card-heading">
+            <h2 id="power-chart-title">Board power · USB Power Delivery</h2>
+            <span class="source">Live</span>
+          </div>
+          <vy-chart id="sys-power-chart" data-metric="sys:power" data-range="{{.RangeID}}" data-mode="line" data-unit="W" data-height="170"></vy-chart>
+        </section>
+        <section class="card analytics" aria-labelledby="temp-chart-title">
+          <div class="card-heading">
+            <h2 id="temp-chart-title">Peak thermal</h2>
+            <span class="source">Live</span>
+          </div>
+          <vy-chart id="sys-temp-chart" data-metric="sys:temp" data-range="{{.RangeID}}" data-mode="line" data-unit="°C" data-height="170"></vy-chart>
+        </section>
+      </div>
       {{end}}
       {{range .EvidencePanels}}<section class="card analytics">
         <div class="card-heading">

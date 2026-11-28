@@ -73,11 +73,22 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 	}
 
 	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
+		var meta ShellMeta
+		if mp, ok := provider.(MetaProvider); ok {
+			meta = mp.Meta(ctx)
+		}
 		rangeID := q.Get("range")
 		if rangeID == "" {
-			rangeID = "24h"
+			if meta.Live {
+				rangeID = "live"
+			} else {
+				rangeID = "24h"
+			}
 		}
-		if rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" {
+		if rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" {
+			return "", nil, "unknown range", nil
+		}
+		if !meta.Live && rangeID == "live" {
 			return "", nil, "unknown range", nil
 		}
 		scenario := q.Get("scenario")
@@ -90,10 +101,6 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		theme := q.Get("scoutTheme")
 		if theme != "" && theme != "dark" && theme != "light" && theme != "system" {
 			return "", nil, "unknown theme", nil
-		}
-		var meta ShellMeta
-		if mp, ok := provider.(MetaProvider); ok {
-			meta = mp.Meta(ctx)
 		}
 		if reqPath == "/" {
 			data, err := provider.Overview(ctx, rangeID, scenario)
@@ -112,18 +119,18 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			view := OverviewView{Overview: data, Shell: shellWithMeta("/", "Overview", scenario, rangeID, theme, meta), EvidenceLinks: make(map[string]string)}
 			view.Ranges = append([]RangeOption(nil), data.Ranges...)
 			for i := range data.Ranges {
-				view.Ranges[i].Href = viewURL("/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
+				view.Ranges[i].Href = viewURLMode(meta.Live, "/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
 			}
 			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/logs", "/interfaces/eth0"} {
-				view.EvidenceLinks[target] = viewURL(target, scenario, rangeID, "scoutTheme", theme)
+				view.EvidenceLinks[target] = viewURLMode(meta.Live, target, scenario, rangeID, "scoutTheme", theme)
 			}
 			wanHref := "/interfaces"
 			if data.WANName != "" && data.WANName != "—" {
 				wanHref = "/interfaces/" + url.PathEscape(data.WANName)
 			}
-			view.EvidenceLinks["wan"] = viewURL(wanHref, scenario, rangeID, "scoutTheme", theme)
+			view.EvidenceLinks["wan"] = viewURLMode(meta.Live, wanHref, scenario, rangeID, "scoutTheme", theme)
 			for _, link := range data.Links {
-				view.EvidenceLinks[link.Name] = viewURL("/interfaces/"+url.PathEscape(link.Name), scenario, rangeID, "scoutTheme", theme)
+				view.EvidenceLinks[link.Name] = viewURLMode(meta.Live, "/interfaces/"+url.PathEscape(link.Name), scenario, rangeID, "scoutTheme", theme)
 			}
 			return "overview.html", view, "", nil
 		}
@@ -172,6 +179,32 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assets))))
+
+	mux.HandleFunc("GET /api/series", func(w http.ResponseWriter, r *http.Request) {
+		sp, ok := provider.(SeriesProvider)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		metric := strings.TrimSpace(q.Get("metric"))
+		rangeID := q.Get("range")
+		if rangeID == "" {
+			rangeID = "live"
+		}
+		if metric == "" || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d") {
+			http.Error(w, "invalid series parameters", http.StatusBadRequest)
+			return
+		}
+		data, found := sp.QuerySeries(r.Context(), metric, rangeID)
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(data)
+	})
 
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		streamer, ok := provider.(StreamProvider)
@@ -227,7 +260,29 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return rc.Flush()
 		}
 
+		sendTick := func() error {
+			sp, ok := provider.(SeriesProvider)
+			if !ok {
+				return nil
+			}
+			tick, ok := sp.LatestTick(r.Context())
+			if !ok {
+				return nil
+			}
+			payload, err := json.Marshal(tick)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "event: tick\ndata: %s\n\n", payload); err != nil {
+				return err
+			}
+			return rc.Flush()
+		}
+
 		if err := sendPatch(tmplName, viewData); err != nil {
+			return
+		}
+		if err := sendTick(); err != nil {
 			return
 		}
 
@@ -235,6 +290,11 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		defer unsub()
 		keepalive := time.NewTicker(15 * time.Second)
 		defer keepalive.Stop()
+		lastPatch := time.Now()
+		patchInterval := time.Second
+		if targetPath == "/" || targetPath == "/system" || strings.HasPrefix(targetPath, "/interfaces/") {
+			patchInterval = 2 * time.Second
+		}
 
 		for {
 			select {
@@ -246,12 +306,17 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				}
 				_ = rc.Flush()
 			case <-ticks:
-				name, data, bad, err := buildView(r.Context(), targetPath, q)
-				if bad != "" || err != nil {
-					continue
-				}
-				if err := sendPatch(name, data); err != nil {
+				if err := sendTick(); err != nil {
 					return
+				}
+				if time.Since(lastPatch) >= patchInterval {
+					name, data, bad, err := buildView(r.Context(), targetPath, q)
+					if bad == "" && err == nil {
+						if err := sendPatch(name, data); err != nil {
+							return
+						}
+						lastPatch = time.Now()
+					}
 				}
 			}
 		}

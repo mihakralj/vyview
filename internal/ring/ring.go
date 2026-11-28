@@ -45,31 +45,33 @@ type SeriesPoint struct {
 }
 
 type ifaceSeries struct {
-	rxBps     []float64
-	txBps     []float64
-	rxPps     []float64
-	txPps     []float64
-	rxErr     []uint64
-	txErr     []uint64
-	rxDrop    []uint64
-	txDrop    []uint64
-	lastRaw   collect.Counters
-	lastTS    time.Time
-	hasLast   bool
-	head      int
-	count     int
+	timestamps []time.Time
+	rxBps      []float64
+	txBps      []float64
+	rxPps      []float64
+	txPps      []float64
+	rxErr      []uint64
+	txErr      []uint64
+	rxDrop     []uint64
+	txDrop     []uint64
+	lastRaw    collect.Counters
+	lastTS     time.Time
+	hasLast    bool
+	head       int
+	count      int
 }
 
 func newIfaceSeries(capacity int) *ifaceSeries {
 	return &ifaceSeries{
-		rxBps:  make([]float64, capacity),
-		txBps:  make([]float64, capacity),
-		rxPps:  make([]float64, capacity),
-		txPps:  make([]float64, capacity),
-		rxErr:  make([]uint64, capacity),
-		txErr:  make([]uint64, capacity),
-		rxDrop: make([]uint64, capacity),
-		txDrop: make([]uint64, capacity),
+		timestamps: make([]time.Time, capacity),
+		rxBps:      make([]float64, capacity),
+		txBps:      make([]float64, capacity),
+		rxPps:      make([]float64, capacity),
+		txPps:      make([]float64, capacity),
+		rxErr:      make([]uint64, capacity),
+		txErr:      make([]uint64, capacity),
+		rxDrop:     make([]uint64, capacity),
+		txDrop:     make([]uint64, capacity),
 	}
 }
 
@@ -79,13 +81,14 @@ type Store struct {
 	mu       sync.RWMutex
 	capacity int
 
-	timestamps []time.Time
-	cpuTotal   []float64
-	cpuCores   [][]float64
-	memUsedPct []float64
-	tempMaxC   []float64
-	sysHead    int
-	sysCount   int
+	timestamps  []time.Time
+	cpuTotal    []float64
+	cpuCores    [][]float64
+	memUsedPct  []float64
+	tempMaxC    []float64
+	powerInputW []float64
+	sysHead     int
+	sysCount    int
 
 	lastCPUs []system.CPUStat
 	hasCPU   bool
@@ -149,11 +152,12 @@ func NewStore(capacity int) *Store {
 	}
 	return &Store{
 		capacity:   capacity,
-		timestamps: make([]time.Time, capacity),
-		cpuTotal:   make([]float64, capacity),
-		memUsedPct: make([]float64, capacity),
-		tempMaxC:   make([]float64, capacity),
-		ifaces:     make(map[string]*ifaceSeries),
+		timestamps:  make([]time.Time, capacity),
+		cpuTotal:    make([]float64, capacity),
+		memUsedPct:  make([]float64, capacity),
+		tempMaxC:    make([]float64, capacity),
+		powerInputW: make([]float64, capacity),
+		ifaces:      make(map[string]*ifaceSeries),
 		minuteAcc:  make(map[string]*bucketAcc),
 	}
 }
@@ -293,6 +297,9 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 		}
 		s.tempMaxC[idx] = maxT
 	}
+	if len(sys.PowerRails) > 0 {
+		s.powerInputW[idx] = sys.PowerRails[0].Watts
+	}
 	s.sysHead = (s.sysHead + 1) % s.capacity
 	if s.sysCount < s.capacity {
 		s.sysCount++
@@ -321,6 +328,7 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				txD := safeDelta(iface.Counters.TxDropped, ser.lastRaw.TxDropped)
 
 				p := ser.head
+				ser.timestamps[p] = ts
 				ser.rxBps[p] = float64(rxB) * 8.0 / dt
 				ser.txBps[p] = float64(txB) * 8.0 / dt
 				ser.rxPps[p] = float64(rxP) / dt
@@ -564,8 +572,292 @@ func (s *Store) CPUSeriesRange(rangeID string, buckets int) (labels []string, to
 	return s.CPUSeries(buckets)
 }
 
+// ColumnarSeries is native uPlot-compatible JSON returned by GET /api/series.
+type ColumnarSeries struct {
+	Metric     string             `json:"metric"`
+	Range      string             `json:"range"`
+	Unit       string             `json:"unit"`
+	Mode       string             `json:"mode"`
+	WindowSec  int                `json:"windowSec"`
+	Series     []ColumnarMeta     `json:"series"`
+	Timestamps []float64          `json:"timestamps"`
+	Values     [][]float64        `json:"values"`
+}
+
+type ColumnarMeta struct {
+	Label string `json:"label"`
+	Color string `json:"color"`
+}
+
+// TickPayload is the lightweight real-time JSON frame pushed via SSE `event: tick`.
+type TickPayload struct {
+	TS      float64              `json:"ts"`
+	Metrics map[string][]float64 `json:"metrics"`
+}
+
+// LatestTick returns the most recent live telemetry point for every chartable metric.
+func (s *Store) LatestTick() (TickPayload, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.hasSnapshot {
+		return TickPayload{}, false
+	}
+	metrics := make(map[string][]float64, len(s.ifaces)+3)
+	for name, ser := range s.ifaces {
+		if ser.count == 0 {
+			continue
+		}
+		last := (ser.head - 1 + s.capacity) % s.capacity
+		metrics["iface:"+name] = []float64{ser.rxBps[last], ser.txBps[last]}
+	}
+	if s.hasCPU {
+		vals := make([]float64, 0, 1+len(s.curCores))
+		vals = append(vals, s.curCPU)
+		vals = append(vals, s.curCores...)
+		metrics["sys:cpu"] = vals
+	}
+	if s.sysCount > 0 {
+		last := (s.sysHead - 1 + s.capacity) % s.capacity
+		if len(s.latestSys.PowerRails) > 0 {
+			metrics["sys:power"] = []float64{s.powerInputW[last]}
+		}
+		if len(s.latestSys.Thermals) > 0 {
+			metrics["sys:temp"] = []float64{s.tempMaxC[last]}
+		}
+	}
+	return TickPayload{
+		TS:      float64(s.latestTS.UnixMilli()) / 1000.0,
+		Metrics: metrics,
+	}, true
+}
+
+// QueryColumnar returns uPlot-ready columnar series for metric ("iface:<name>",
+// "sys:cpu", "sys:power", "sys:temp") across rangeID ("live", "1h", "6h", "24h", "7d"),
+// seamlessly blending persistent vyview.ring T2 history with the live RAM ring.
+func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
+	s.mu.RLock()
+	rf := s.persist
+	now := time.Now().UTC()
+	if s.hasSnapshot && s.latestTS.After(now.Add(-5*time.Second)) {
+		now = s.latestTS.UTC()
+	}
+	dur := rangeDuration(rangeID)
+	windowSec := int(dur.Seconds())
+	since := now.Add(-dur)
+
+	switch {
+	case len(metric) > 6 && metric[:6] == "iface:":
+		name := metric[6:]
+		ser, hasRAM := s.ifaces[name]
+		var ramTS, ramRX, ramTX []float64
+		if hasRAM && ser.count > 0 {
+			for i := 0; i < ser.count; i++ {
+				slot := (ser.head - ser.count + i + s.capacity) % s.capacity
+				t := ser.timestamps[slot]
+				if t.IsZero() || t.Before(since) {
+					continue
+				}
+				ramTS = append(ramTS, float64(t.UnixMilli())/1000.0)
+				ramRX = append(ramRX, ser.rxBps[slot])
+				ramTX = append(ramTX, ser.txBps[slot])
+			}
+		}
+		s.mu.RUnlock()
+
+		var tsOut, rxOut, txOut []float64
+		if rangeID != "live" && rf != nil {
+			rxKey := "iface:" + name + ":rx_bps"
+			txKey := "iface:" + name + ":tx_bps"
+			persisted := rf.ReadRange([]string{rxKey, txKey}, since, now, 600)
+			rPts, tPts := persisted[rxKey], persisted[txKey]
+			for i := 0; i < len(rPts) && i < len(tPts); i++ {
+				tsOut = append(tsOut, float64(rPts[i].Timestamp.Unix()))
+				rxOut = append(rxOut, rPts[i].Avg)
+				txOut = append(txOut, tPts[i].Avg)
+			}
+		}
+		// Append high-res RAM samples newer than persisted history (or all RAM in live mode).
+		var lastPersisted float64
+		if len(tsOut) > 0 {
+			lastPersisted = tsOut[len(tsOut)-1]
+		}
+		for i := range ramTS {
+			if ramTS[i] > lastPersisted {
+				tsOut = append(tsOut, ramTS[i])
+				rxOut = append(rxOut, ramRX[i])
+				txOut = append(txOut, ramTX[i])
+			}
+		}
+		tsOut, rxOut, txOut = capTwoSeries(tsOut, rxOut, txOut, 900)
+		return ColumnarSeries{
+			Metric:    metric,
+			Range:     rangeID,
+			Unit:      "bps",
+			Mode:      "dual",
+			WindowSec: windowSec,
+			Series: []ColumnarMeta{
+				{Label: "RX", Color: "--chart-1"},
+				{Label: "TX", Color: "--chart-2"},
+			},
+			Timestamps: tsOut,
+			Values:     [][]float64{rxOut, txOut},
+		}, true
+
+	case metric == "sys:cpu":
+		nCores := len(s.cpuCores)
+		var ramTS []float64
+		ramVals := make([][]float64, 1+nCores)
+		if s.hasCPU && s.sysCount > 0 {
+			for i := 0; i < s.sysCount; i++ {
+				slot := (s.sysHead - s.sysCount + i + s.capacity) % s.capacity
+				t := s.timestamps[slot]
+				if t.IsZero() || t.Before(since) {
+					continue
+				}
+				ramTS = append(ramTS, float64(t.UnixMilli())/1000.0)
+				ramVals[0] = append(ramVals[0], s.cpuTotal[slot])
+				for c := 0; c < nCores; c++ {
+					ramVals[1+c] = append(ramVals[1+c], s.cpuCores[c][slot])
+				}
+			}
+		}
+		s.mu.RUnlock()
+
+		var tsOut []float64
+		valsOut := make([][]float64, 1+nCores)
+		if rangeID != "live" && rf != nil {
+			keys := []string{"sys:cpu:total_pct"}
+			for c := 0; c < nCores; c++ {
+				keys = append(keys, "sys:cpu:core"+formatInt(c)+"_pct")
+			}
+			persisted := rf.ReadRange(keys, since, now, 600)
+			tot := persisted["sys:cpu:total_pct"]
+			for i, pt := range tot {
+				tsOut = append(tsOut, float64(pt.Timestamp.Unix()))
+				valsOut[0] = append(valsOut[0], pt.Avg)
+				for c := 0; c < nCores; c++ {
+					cp := persisted["sys:cpu:core"+formatInt(c)+"_pct"]
+					if i < len(cp) {
+						valsOut[1+c] = append(valsOut[1+c], cp[i].Avg)
+					} else {
+						valsOut[1+c] = append(valsOut[1+c], pt.Avg)
+					}
+				}
+			}
+		}
+		var lastPersisted float64
+		if len(tsOut) > 0 {
+			lastPersisted = tsOut[len(tsOut)-1]
+		}
+		for i := range ramTS {
+			if ramTS[i] > lastPersisted {
+				tsOut = append(tsOut, ramTS[i])
+				for k := range valsOut {
+					valsOut[k] = append(valsOut[k], ramVals[k][i])
+				}
+			}
+		}
+		meta := make([]ColumnarMeta, 0, 1+nCores)
+		meta = append(meta, ColumnarMeta{Label: "Total", Color: "--chart-1"})
+		for c := 0; c < nCores; c++ {
+			meta = append(meta, ColumnarMeta{Label: "Core " + formatInt(c), Color: "--chart-" + formatInt((c%14)+2)})
+		}
+		return ColumnarSeries{
+			Metric:     metric,
+			Range:      rangeID,
+			Unit:       "%",
+			Mode:       "line",
+			WindowSec:  windowSec,
+			Series:     meta,
+			Timestamps: tsOut,
+			Values:     valsOut,
+		}, true
+
+	case metric == "sys:power" || metric == "sys:temp":
+		var ramTS, ramV []float64
+		src := s.powerInputW
+		label, unit, color, diskKey := "USB Power Delivery", "W", "--chart-3", "sys:power:input_w"
+		if metric == "sys:temp" {
+			src = s.tempMaxC
+			label, unit, color, diskKey = "Peak thermal", "°C", "--chart-5", "sys:temp:max_c"
+		}
+		if s.sysCount > 0 {
+			for i := 0; i < s.sysCount; i++ {
+				slot := (s.sysHead - s.sysCount + i + s.capacity) % s.capacity
+				t := s.timestamps[slot]
+				if t.IsZero() || t.Before(since) || src[slot] == 0 {
+					continue
+				}
+				ramTS = append(ramTS, float64(t.UnixMilli())/1000.0)
+				ramV = append(ramV, src[slot])
+			}
+		}
+		s.mu.RUnlock()
+
+		var tsOut, vOut []float64
+		if rangeID != "live" && rf != nil {
+			persisted := rf.ReadRange([]string{diskKey}, since, now, 600)
+			for _, pt := range persisted[diskKey] {
+				tsOut = append(tsOut, float64(pt.Timestamp.Unix()))
+				vOut = append(vOut, pt.Avg)
+			}
+		}
+		var lastPersisted float64
+		if len(tsOut) > 0 {
+			lastPersisted = tsOut[len(tsOut)-1]
+		}
+		for i := range ramTS {
+			if ramTS[i] > lastPersisted {
+				tsOut = append(tsOut, ramTS[i])
+				vOut = append(vOut, ramV[i])
+			}
+		}
+		return ColumnarSeries{
+			Metric:     metric,
+			Range:      rangeID,
+			Unit:       unit,
+			Mode:       "line",
+			WindowSec:  windowSec,
+			Series:     []ColumnarMeta{{Label: label, Color: color}},
+			Timestamps: tsOut,
+			Values:     [][]float64{vOut},
+		}, true
+	}
+
+	s.mu.RUnlock()
+	return ColumnarSeries{}, false
+}
+
+func capTwoSeries(ts, a, b []float64, limit int) ([]float64, []float64, []float64) {
+	if len(ts) <= limit || limit <= 0 {
+		return ts, a, b
+	}
+	outTS := make([]float64, 0, limit)
+	outA := make([]float64, 0, limit)
+	outB := make([]float64, 0, limit)
+	for i := 0; i < limit; i++ {
+		start := i * len(ts) / limit
+		end := (i + 1) * len(ts) / limit
+		if end <= start {
+			end = start + 1
+		}
+		var sumA, sumB float64
+		for j := start; j < end; j++ {
+			sumA += a[j]
+			sumB += b[j]
+		}
+		n := float64(end - start)
+		outTS = append(outTS, ts[end-1])
+		outA = append(outA, sumA/n)
+		outB = append(outB, sumB/n)
+	}
+	return outTS, outA, outB
+}
+
 func rangeDuration(rangeID string) time.Duration {
 	switch rangeID {
+	case "live":
+		return 5 * time.Minute
 	case "6h":
 		return 6 * time.Hour
 	case "24h":

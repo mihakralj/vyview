@@ -73,6 +73,14 @@ func (p *Provider) Subscribe() (<-chan struct{}, func()) {
 	return p.hub.Subscribe()
 }
 
+func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	return p.store.QueryColumnar(metric, rangeID)
+}
+
+func (p *Provider) LatestTick(_ context.Context) (any, bool) {
+	return p.store.LatestTick()
+}
+
 func (p *Provider) Meta(_ context.Context) demo.ShellMeta {
 	host := "vyos"
 	if snap, ok := p.store.Latest(); ok && snap.System.Hostname != "" {
@@ -87,15 +95,16 @@ func (p *Provider) Meta(_ context.Context) demo.ShellMeta {
 
 func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.Overview, error) {
 	ranges := []demo.RangeOption{
+		{ID: "live", Label: "Live (5m)", Selected: rangeID == "live"},
 		{ID: "1h", Label: "Last hour", Selected: rangeID == "1h"},
 		{ID: "6h", Label: "Last 6 hours", Selected: rangeID == "6h"},
 		{ID: "24h", Label: "Last 24 hours", Selected: rangeID == "24h"},
 		{ID: "7d", Label: "Last 7 days", Selected: rangeID == "7d"},
 	}
-	rangeLabel := "Live window"
+	rangeLabel := "Live (5m)"
 	for _, r := range ranges {
 		if r.Selected {
-			rangeLabel = r.Label + " (in-RAM live buffer)"
+			rangeLabel = r.Label
 			break
 		}
 	}
@@ -566,11 +575,22 @@ func (p *Provider) interfaceDetailPage(name, rangeID string, snap ring.Snapshot,
 		}
 		page.Series = map[string]*demo.Series{
 			"overview": {
-				Title: "Throughput · RX above / TX below",
-				Unit:  unit,
-				Max:   niceCeiling(peak),
+				Title:  "Throughput · RX above / TX below",
+				Unit:   unit,
+				Max:    niceCeiling(peak),
 				Points: rxS,
 				TX:     txS,
+				Metric: "iface:" + target.Name,
+				Mode:   "mirrored",
+			},
+		}
+	} else {
+		page.Series = map[string]*demo.Series{
+			"overview": {
+				Title:  "Throughput · RX above / TX below",
+				Unit:   "bps",
+				Metric: "iface:" + target.Name,
+				Mode:   "mirrored",
 			},
 		}
 	}
@@ -720,7 +740,7 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 	// Live CPU chart & per-core heatmap from persisted T2 / RAM ring.
 	if labels, total, cores := p.store.CPUSeriesRange(rangeID, 7); len(total) >= 2 {
 		page.Series = map[string]*demo.Series{
-			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total},
+			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total, Metric: "sys:cpu", Mode: "line"},
 		}
 		if len(cores) > 0 {
 			rows := make([]demo.HeatmapRow, len(cores))
@@ -741,6 +761,10 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 					Rows:     rows,
 				},
 			}
+		}
+	} else {
+		page.Series = map[string]*demo.Series{
+			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Metric: "sys:cpu", Mode: "line"},
 		}
 	}
 

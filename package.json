@@ -10,6 +10,7 @@
   "scripts": {
     "check:css": "unocss 'testdata/tooling/*.html' -o dist/tooling.css --config uno.config.ts",
     "build:demo:css": "unocss 'internal/demo/templates/*.html' -o internal/demo/assets/utilities.css --config uno.config.ts",
+    "build:charts": "node scripts/build-charts.js",
     "test:browser": "playwright test"
   },
   "devDependencies": {

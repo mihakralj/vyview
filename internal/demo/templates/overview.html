@@ -27,8 +27,12 @@
           </section>
         </div>
         <section class="card chart-card" aria-labelledby="chart-title">
-          <div class="card-heading chart-heading"><div><h2 id="chart-title">Throughput · WAN {{.WANName}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}live samples{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Points}}
+          <div class="card-heading chart-heading"><div><h2 id="chart-title">Throughput · WAN {{.WANName}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}live real-time stream{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
+          {{if and .Shell.Live (ne .WANName `—`)}}
+          <vy-chart id="overview-wan-chart" data-metric="iface:{{.WANName}}" data-range="{{.RangeID}}" data-mode="dual" data-unit="bps" data-height="230">
+            {{if .Points}}<svg class="chart" viewBox="0 0 800 220" role="img" aria-label="WAN throughput fallback"><path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path></svg>{{else}}<p class="empty">Connecting to live throughput stream…</p>{{end}}
+          </vy-chart>
+          {{else if .Points}}
           <div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i class="legend-dot tx"></i> Transmit</span><span class="muted">{{.ChartUnit}}</span></div>
           <svg class="chart" viewBox="0 0 800 220" role="img" aria-labelledby="chart-title chart-description">
             <desc id="chart-description">{{if .Shell.Live}}Live{{else}}Simulated{{end}} throughput for {{.RangeLabel}}. Peak receive {{.PeakRX}} {{.ChartUnit}} and peak transmit {{.PeakTX}} {{.ChartUnit}}. Sample values follow the chart.</desc>
@@ -38,7 +42,7 @@
           </svg>
           <div class="chart-labels"><span>{{(index .Points 0).Label}}</span><span>Most recent sample</span></div>
           <details class="chart-details"><summary>View chart data</summary><div class="table-wrap"><table><thead><tr><th>Sample</th><th>Receive</th><th>Transmit</th></tr></thead><tbody>{{range .Points}}<tr><td>{{.Label}}</td><td>{{.RX}} {{$.ChartUnit}}</td><td>{{.TX}} {{$.ChartUnit}}</td></tr>{{end}}</tbody></table></div></details>
-          {{else}}<p class="empty">{{if .Shell.Live}}Collecting live samples… refresh in a moment.{{else}}Throughput data unavailable{{end}}</p>{{end}}
+          {{else}}<p class="empty">{{if .Shell.Live}}Collecting live samples…{{else}}Throughput data unavailable{{end}}</p>{{end}}
         </section>
       </div>
       <section id="resources" aria-labelledby="resources-title">
