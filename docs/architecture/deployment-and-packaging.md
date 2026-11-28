@@ -16,7 +16,29 @@
 
 ---
 
-## 2. Proposed VyOS CLI & RBAC Sketch (Option c)
+## 2. VyOS `service https` Integration (Reverse Proxy over UNIX Socket)
+
+vyview integrates directly behind VyOS's built-in `service https` (Nginx) over a local UNIX domain socket (`/run/vyview-web/web.sock`), eliminating port conflicts and duplicate TLS/ACL management:
+
+- **Zero capabilities on `vyview-web`:** `vyview` listens only on `/run/vyview-web/web.sock` (`-unix /run/vyview-web/web.sock`), needing neither `CAP_NET_BIND_SERVICE` nor its own TLS listener.
+- **Inherited VyOS security controls:** Nginx terminates TLS (VyOS PKI certs), optional mTLS (`X-Client-Verify` / `X-Client-DN`), `allow-client` IP ACLs, VRF binding, and `enable-http-redirect` (`80 → 443`).
+- **Zero conflict with `vyos-http-api`:** VyOS's existing `location ~ ^/(mcp|retrieve|configure|show|graphql|docs|...)` continues routing to `http://unix:/run/api.sock`; `location /` proxies all vyview UI, `/api/series`, and SSE `/events` traffic to `http://unix:/run/vyview-web/web.sock` with `proxy_buffering off` and HTTP/1.1 keepalive.
+
+```nginx
+    location / {
+        proxy_pass http://unix:/run/vyview-web/web.sock;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+```
+
+### Proposed VyOS CLI & RBAC Sketch (Option c)
 
 Illustrative configuration tree (not yet an accepted upstream VyOS interface):
 

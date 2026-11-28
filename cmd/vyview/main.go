@@ -6,7 +6,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -19,7 +21,8 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "listen address for the HTTP server")
+	addr := flag.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
+	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview/web.sock)")
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
 	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
@@ -40,27 +43,34 @@ func main() {
 		return
 	}
 
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil {
-		log.Fatalf("invalid listen address: %v", err)
-	}
-	if !*allowLAN {
-		ip := net.ParseIP(host)
-		if ip == nil || !ip.IsLoopback() {
-			log.Fatal("server must listen on a loopback IP address (pass -allow-lan to bind to a LAN address)")
+	if *unixSock == "" {
+		host, _, err := net.SplitHostPort(*addr)
+		if err != nil {
+			log.Fatalf("invalid listen address: %v", err)
+		}
+		if !*allowLAN {
+			ip := net.ParseIP(host)
+			if ip == nil || !ip.IsLoopback() {
+				log.Fatal("server must listen on a loopback IP address (pass -allow-lan or -unix)")
+			}
 		}
 	}
 
 	var ringStore *ring.Store
 	var ringFile *storage.RingFile
 	var handler http.Handler
+	var err error
+	listenDesc := "http://" + *addr
+	if *unixSock != "" {
+		listenDesc = "unix://" + *unixSock
+	}
 	switch *mode {
 	case "demo":
 		handler, err = demo.Handler()
 		if err != nil {
 			log.Fatalf("initialize demo: %v", err)
 		}
-		log.Printf("Demo data only: http://%s", *addr)
+		log.Printf("Demo data only: %s", listenDesc)
 	case "live":
 		ringStore = ring.NewStore(3600)
 		targetPath := *dataPath
@@ -96,13 +106,34 @@ func main() {
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}
-		log.Printf("Live read-only telemetry (%s interval, SSE enabled): http://%s", *interval, *addr)
+		log.Printf("Live read-only telemetry (%s interval, SSE enabled): %s", *interval, listenDesc)
 	default:
-		log.Fatalf("unknown -mode %q (expected demo or live)", *mode)
+		log.Fatalf("unknown -mode %q (expected demo, live, or probe)", *mode)
+	}
+
+	var ln net.Listener
+	if *unixSock != "" {
+		if err := os.MkdirAll(filepath.Dir(*unixSock), 0o750); err != nil {
+			log.Fatalf("create unix socket dir: %v", err)
+		}
+		_ = os.Remove(*unixSock)
+		ln, err = net.Listen("unix", *unixSock)
+		if err != nil {
+			log.Fatalf("listen unix %s: %v", *unixSock, err)
+		}
+		// Allow reverse proxy (e.g. VyOS nginx / www-data) to connect to the local UNIX socket.
+		if err := os.Chmod(*unixSock, 0o666); err != nil {
+			log.Fatalf("chmod unix %s: %v", *unixSock, err)
+		}
+		defer os.Remove(*unixSock)
+	} else {
+		ln, err = net.Listen("tcp", *addr)
+		if err != nil {
+			log.Fatalf("listen tcp %s: %v", *addr, err)
+		}
 	}
 
 	server := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -115,7 +146,7 @@ func main() {
 		close(shutdownDone)
 	}()
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 	<-shutdownDone
