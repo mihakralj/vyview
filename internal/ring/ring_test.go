@@ -2,10 +2,12 @@ package ring
 
 import (
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/system"
 )
 
@@ -95,5 +97,55 @@ func TestStoreRatesDeltasWrapAndSpark(t *testing.T) {
 	}
 	if rxBars[3] != 400 || txBars[3] != 200 { // 50kB/s = 400 kbps
 		t.Fatalf("expected 400/200 kbps bars, got %d/%d", rxBars[3], txBars[3])
+	}
+}
+
+func TestStorePersistsMinuteRollupsAcrossRestart(t *testing.T) {
+	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
+	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 16, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(60)
+	store.AttachStorage(rf, "")
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	t0 := now.Add(-2 * time.Minute)
+	makeNet := func(rxB, txB uint64) collect.InterfaceSnapshot {
+		return collect.InterfaceSnapshot{
+			Interfaces: []collect.Interface{{
+				Name: "eth3", HasStats: true,
+				Counters: collect.Counters{RxBytes: rxB, TxBytes: txB},
+			}},
+		}
+	}
+	sys := system.Snapshot{Memory: &system.Memory{TotalBytes: 8 << 30, AvailableBytes: 6 << 30}}
+
+	// Minute 1 baseline + rate
+	store.Record(t0, sys, makeNet(0, 0))
+	store.Record(t0.Add(time.Second), sys, makeNet(125_000, 62_500))
+	// Minute 2 triggers flush of Minute 1
+	store.Record(t0.Add(time.Minute), sys, makeNet(250_000, 125_000))
+	store.Record(t0.Add(time.Minute+time.Second), sys, makeNet(500_000, 250_000))
+	if err := store.FlushStorage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen in a brand new empty RAM Store and confirm persisted 24h series is available immediately!
+	rf2, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 16, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rf2.Close()
+
+	store2 := NewStore(60)
+	store2.AttachStorage(rf2, "")
+	pts := store2.InterfaceSeriesRange("eth3", "24h", 12)
+	if len(pts) < 2 {
+		t.Fatalf("expected >= 2 persisted points after restart, got %d", len(pts))
 	}
 }

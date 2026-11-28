@@ -14,6 +14,7 @@ import (
 	"github.com/mihakralj/vyview/internal/live"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
+	"github.com/mihakralj/vyview/internal/storage"
 )
 
 func main() {
@@ -21,6 +22,8 @@ func main() {
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
 	mode := flag.String("mode", "demo", "data mode: demo (fixtures) or live (local host collectors)")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
+	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
+	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
 	flag.Parse()
 
 	host, _, err := net.SplitHostPort(*addr)
@@ -37,6 +40,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	var ringStore *ring.Store
+	var ringFile *storage.RingFile
 	var handler http.Handler
 	switch *mode {
 	case "demo":
@@ -46,13 +51,33 @@ func main() {
 		}
 		log.Printf("Demo data only: http://%s", *addr)
 	case "live":
-		store := ring.NewStore(3600)
+		ringStore = ring.NewStore(3600)
+		targetPath := *dataPath
+		if targetPath == "auto" {
+			targetPath = storage.DefaultDataPath()
+		}
+		if targetPath != "" && targetPath != "none" {
+			rf, openErr := storage.Open(storage.Options{
+				Path:    targetPath,
+				Profile: storage.ParseProfile(*profile),
+			})
+			if openErr != nil {
+				log.Printf("vyview.ring fallback to live-only (%s): %v", targetPath, openErr)
+				ringStore.AttachStorage(nil, openErr.Error())
+			} else {
+				ringFile = rf
+				ringStore.AttachStorage(rf, "")
+				h := rf.Health()
+				log.Printf("Persistent datastore: %s (%s, %d MiB, %d series, %d T2 slots)",
+					h.Path, h.Profile, h.FileBytes>>20, h.SeriesCount, h.T2SlotsWritten)
+			}
+		}
 		hub := sse.NewHub()
-		sampler := ring.NewHostSampler(store, *interval)
+		sampler := ring.NewHostSampler(ringStore, *interval)
 		sampler.OnSample = hub.Notify
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
-		handler, err = demo.HandlerWithProvider(live.NewProviderWithHub(store, hub))
+		handler, err = demo.HandlerWithProvider(live.NewProviderWithHub(ringStore, hub))
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}
@@ -66,14 +91,27 @@ func main() {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutCtx)
+		close(shutdownDone)
 	}()
 
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
+	}
+	<-shutdownDone
+	if ringStore != nil {
+		if err := ringStore.FlushStorage(); err != nil {
+			log.Printf("flush vyview.ring: %v", err)
+		}
+	}
+	if ringFile != nil {
+		if err := ringFile.Close(); err != nil {
+			log.Printf("close vyview.ring: %v", err)
+		}
 	}
 }

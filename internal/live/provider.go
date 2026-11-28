@@ -137,8 +137,8 @@ func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.O
 			o.WANGateway = snap.Interfaces.DefaultRoute.Gateway
 		}
 
-		// Build live WAN throughput chart from ring store.
-		rawPts := p.store.InterfaceSeries(wan.Name, 12)
+		// Build live WAN throughput chart from persisted T2 / RAM ring store.
+		rawPts := p.store.InterfaceSeriesRange(wan.Name, rangeID, 12)
 		if len(rawPts) >= 2 {
 			maxBps := 0.0
 			for _, pt := range rawPts {
@@ -214,9 +214,9 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.interfacesPage(snap, hasSnap), nil
 	case strings.HasPrefix(path, "/interfaces/"):
 		name := strings.TrimPrefix(path, "/interfaces/")
-		return p.interfaceDetailPage(name, snap, hasSnap)
+		return p.interfaceDetailPage(name, rangeID, snap, hasSnap)
 	case path == "/system":
-		return p.systemPage(snap, hasSnap), nil
+		return p.systemPage(rangeID, snap, hasSnap), nil
 	case path == "/health":
 		return p.healthPage(snap, hasSnap), nil
 	case path == "/config":
@@ -394,7 +394,7 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 	return page
 }
 
-func (p *Provider) interfaceDetailPage(name string, snap ring.Snapshot, hasSnap bool) (demo.Page, error) {
+func (p *Provider) interfaceDetailPage(name, rangeID string, snap ring.Snapshot, hasSnap bool) (demo.Page, error) {
 	if !hasSnap {
 		return demo.Page{}, demo.ErrNotFound
 	}
@@ -523,7 +523,7 @@ func (p *Provider) interfaceDetailPage(name string, snap ring.Snapshot, hasSnap 
 		},
 	}
 
-	if pts := p.store.InterfaceSeries(target.Name, 12); len(pts) >= 2 {
+	if pts := p.store.InterfaceSeriesRange(target.Name, rangeID, 12); len(pts) >= 2 {
 		maxBps := 0.0
 		for _, pt := range pts {
 			maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
@@ -553,7 +553,7 @@ func (p *Provider) interfaceDetailPage(name string, snap ring.Snapshot, hasSnap 
 	return page, nil
 }
 
-func (p *Provider) systemPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/system",
 		Title:       "System",
@@ -693,8 +693,8 @@ func (p *Provider) systemPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 		page.Meters = map[string][]demo.Meter{"resources": meters}
 	}
 
-	// Live CPU chart & per-core heatmap from RAM ring.
-	if labels, total, cores := p.store.CPUSeries(7); len(total) >= 2 {
+	// Live CPU chart & per-core heatmap from persisted T2 / RAM ring.
+	if labels, total, cores := p.store.CPUSeriesRange(rangeID, 7); len(total) >= 2 {
 		page.Series = map[string]*demo.Series{
 			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total},
 		}
@@ -742,6 +742,38 @@ func (p *Provider) systemPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 			Values: []string{bw.LifeTimeRaw, det},
 		})
 	}
+	// Persistent vyview.ring datastore self-monitoring.
+	if h, adv := p.store.StorageHealth(); h != nil {
+		st := "Healthy"
+		if !h.SuperblockAOK || !h.SuperblockBOK || h.TornSlots > 0 {
+			st = "Warning"
+		}
+		sbStr := fmt.Sprintf("SB A %s · SB B %s · gen %d", okLabel(h.SuperblockAOK), okLabel(h.SuperblockBOK), h.Generation)
+		det := fmt.Sprintf("%s · %d/%d series · %d/%d T2 slots · %d torn · %s written",
+			sbStr, h.SeriesCount, h.SeriesCap, h.T2SlotsWritten, h.T2Capacity, h.TornSlots, formatBytes(h.HostWriteBytes))
+		storRecords = append(storRecords, demo.Record{
+			ID:     "vyview-ring",
+			Name:   "Datastore (vyview.ring)",
+			Status: st,
+			Detail: h.Path + " · " + det,
+			Values: []string{fmt.Sprintf("%s · %s", h.Profile, formatBytes(uint64(h.FileBytes))), det},
+		})
+	} else {
+		det := "RAM-only hot ring (no persistent vyview.ring attached)."
+		st := "Info"
+		if adv != "" {
+			det = adv
+			st = "Warning"
+		}
+		storRecords = append(storRecords, demo.Record{
+			ID:     "vyview-ring",
+			Name:   "Datastore (vyview.ring)",
+			Status: st,
+			Detail: det,
+			Values: []string{"Live-only", det},
+		})
+	}
+
 	osName := snap.System.OSPrettyName
 	if osName == "" {
 		osName = "Linux"
@@ -783,8 +815,31 @@ func (p *Provider) healthPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 	if !hasSnap {
 		return page
 	}
-	page.Sections[0].Records = activeAlerts(snap)
+	alerts := activeAlerts(snap)
+	if h, adv := p.store.StorageHealth(); h != nil {
+		if !h.SuperblockAOK || !h.SuperblockBOK {
+			alerts = append(alerts, demo.Record{
+				ID: "ring-sb", Name: "Datastore superblock degraded", Status: "Warning",
+				Detail:  fmt.Sprintf("%s: Superblock A=%v, B=%v.", h.Path, h.SuperblockAOK, h.SuperblockBOK),
+				Related: "/system", Values: []string{"Degraded", "Both OK"},
+			})
+		}
+	} else if adv != "" {
+		alerts = append(alerts, demo.Record{
+			ID: "ring-fallback", Name: "Datastore fallback to live-only", Status: "Warning",
+			Detail:  adv,
+			Related: "/system", Values: []string{"Live-only", "Persistent"},
+		})
+	}
+	page.Sections[0].Records = alerts
 	return page
+}
+
+func okLabel(ok bool) string {
+	if ok {
+		return "OK"
+	}
+	return "DEGRADED"
 }
 
 func activeAlerts(snap ring.Snapshot) []demo.Record {

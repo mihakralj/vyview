@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/system"
 )
 
@@ -97,6 +98,47 @@ type Store struct {
 	latestNet   collect.InterfaceSnapshot
 	latestTS    time.Time
 	hasSnapshot bool
+
+	persist         *storage.RingFile
+	persistAdvisory string
+	minuteBucketSec int64
+	minuteAcc       map[string]*bucketAcc
+}
+
+type bucketAcc struct {
+	min   float64
+	max   float64
+	sum   float64
+	count int
+}
+
+func (b *bucketAcc) add(v float64) {
+	if b.count == 0 {
+		b.min, b.max = v, v
+	} else {
+		if v < b.min {
+			b.min = v
+		}
+		if v > b.max {
+			b.max = v
+		}
+	}
+	b.sum += v
+	b.count++
+}
+
+func (b *bucketAcc) aggregate() storage.Aggregate {
+	if b.count == 0 {
+		return storage.Aggregate{}
+	}
+	avg := b.sum / float64(b.count)
+	return storage.Aggregate{
+		Min:   float32(b.min),
+		Avg:   float32(avg),
+		Max:   float32(b.max),
+		P95:   float32(b.max), // conservative upper-bound p95 for 60s bucket
+		Valid: true,
+	}
 }
 
 // NewStore creates a fixed-capacity SoA ring buffer. capacity defaults to 3600
@@ -112,14 +154,85 @@ func NewStore(capacity int) *Store {
 		memUsedPct: make([]float64, capacity),
 		tempMaxC:   make([]float64, capacity),
 		ifaces:     make(map[string]*ifaceSeries),
+		minuteAcc:  make(map[string]*bucketAcc),
 	}
 }
 
-// Record ingests one point-in-time system + interface sample, computing exact
-// counter deltas and writing into the fixed-size SoA ring slots.
-func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.InterfaceSnapshot) {
+// AttachStorage binds a persistent vyview.ring file (or records a fallback advisory if nil).
+func (s *Store) AttachStorage(rf *storage.RingFile, advisory string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.persist = rf
+	s.persistAdvisory = advisory
+}
+
+// StorageHealth returns the persistent ring health snapshot and any startup advisory.
+func (s *Store) StorageHealth() (*storage.Health, string) {
+	s.mu.RLock()
+	rf := s.persist
+	adv := s.persistAdvisory
+	s.mu.RUnlock()
+	if rf == nil {
+		return nil, adv
+	}
+	h := rf.Health()
+	return &h, adv
+}
+
+// FlushStorage writes any accumulated in-progress minute bucket to vyview.ring.
+func (s *Store) FlushStorage() error {
+	s.mu.Lock()
+	rf := s.persist
+	if rf == nil || s.minuteBucketSec == 0 || len(s.minuteAcc) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	sec := s.minuteBucketSec
+	aggs := snapshotAggs(s.minuteAcc)
+	s.minuteAcc = make(map[string]*bucketAcc)
+	s.mu.Unlock()
+	return rf.WriteT2Slot(sec, aggs)
+}
+
+func snapshotAggs(acc map[string]*bucketAcc) map[string]storage.Aggregate {
+	out := make(map[string]storage.Aggregate, len(acc))
+	for k, b := range acc {
+		if b.count > 0 {
+			out[k] = b.aggregate()
+		}
+	}
+	return out
+}
+
+func addAcc(acc map[string]*bucketAcc, key string, val float64) {
+	b, ok := acc[key]
+	if !ok {
+		b = &bucketAcc{}
+		acc[key] = b
+	}
+	b.add(val)
+}
+
+// Record ingests one point-in-time system + interface sample, computing exact
+// counter deltas and writing into the fixed-size SoA ring slots. When a UTC
+// minute boundary rolls over and persistent storage is attached, one T2 slot is
+// flushed outside the RAM lock.
+func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.InterfaceSnapshot) {
+	var flushRF *storage.RingFile
+	var flushSec int64
+	var flushAggs map[string]storage.Aggregate
+
+	s.mu.Lock()
+	bucketSec := ts.UTC().Truncate(time.Minute).Unix()
+	if s.persist != nil && s.minuteBucketSec > 0 && bucketSec > s.minuteBucketSec && len(s.minuteAcc) > 0 {
+		flushRF = s.persist
+		flushSec = s.minuteBucketSec
+		flushAggs = snapshotAggs(s.minuteAcc)
+		s.minuteAcc = make(map[string]*bucketAcc)
+	}
+	if s.minuteBucketSec == 0 || bucketSec > s.minuteBucketSec {
+		s.minuteBucketSec = bucketSec
+	}
 
 	s.latestSys = sys
 	s.latestNet = netSnap
@@ -225,6 +338,47 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 		ser.lastRaw = iface.Counters
 		ser.lastTS = ts
 		ser.hasLast = true
+	}
+
+	// Accumulate current sample into active 60 s T2 rollup bucket when persistence is attached.
+	if s.persist != nil {
+		if s.hasCPU {
+			addAcc(s.minuteAcc, "sys:cpu:total_pct", s.curCPU)
+			for c, v := range s.curCores {
+				addAcc(s.minuteAcc, "sys:cpu:core"+formatInt(c)+"_pct", v)
+			}
+		}
+		if sys.Memory != nil && sys.Memory.TotalBytes > 0 {
+			used := sys.Memory.TotalBytes - sys.Memory.AvailableBytes
+			addAcc(s.minuteAcc, "sys:mem:used_pct", 100.0*float64(used)/float64(sys.Memory.TotalBytes))
+		}
+		if len(sys.Thermals) > 0 {
+			maxT := sys.Thermals[0].TempC
+			for _, t := range sys.Thermals[1:] {
+				if t.TempC > maxT {
+					maxT = t.TempC
+				}
+			}
+			addAcc(s.minuteAcc, "sys:temp:max_c", maxT)
+		}
+		if len(sys.PowerRails) > 0 {
+			addAcc(s.minuteAcc, "sys:power:input_w", sys.PowerRails[0].Watts)
+		}
+		for _, iface := range netSnap.Interfaces {
+			if iface.KernelInternal || !iface.HasStats {
+				continue
+			}
+			if ser, ok := s.ifaces[iface.Name]; ok && ser.count > 0 {
+				lastIdx := (ser.head - 1 + s.capacity) % s.capacity
+				addAcc(s.minuteAcc, "iface:"+iface.Name+":rx_bps", ser.rxBps[lastIdx])
+				addAcc(s.minuteAcc, "iface:"+iface.Name+":tx_bps", ser.txBps[lastIdx])
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	if flushRF != nil && len(flushAggs) > 0 {
+		_ = flushRF.WriteT2Slot(flushSec, flushAggs)
 	}
 }
 
@@ -332,6 +486,95 @@ func (s *Store) InterfaceSeries(name string, buckets int) []SeriesPoint {
 		pts[i] = SeriesPoint{Label: label, RxBps: rx[i], TxBps: tx[i]}
 	}
 	return pts
+}
+
+// InterfaceSeriesRange returns downsampled labeled RX/TX points for the selected
+// rangeID ("1h", "6h", "24h", "7d"), seamlessly consulting persistent T2 history
+// when available and falling back to the in-RAM ring.
+func (s *Store) InterfaceSeriesRange(name, rangeID string, buckets int) []SeriesPoint {
+	s.mu.RLock()
+	rf := s.persist
+	s.mu.RUnlock()
+
+	if rf != nil && buckets >= 2 {
+		dur := rangeDuration(rangeID)
+		now := time.Now().UTC()
+		rxKey := "iface:" + name + ":rx_bps"
+		txKey := "iface:" + name + ":tx_bps"
+		persisted := rf.ReadRange([]string{rxKey, txKey}, now.Add(-dur), now, buckets)
+		rxPts := persisted[rxKey]
+		txPts := persisted[txKey]
+		if len(rxPts) >= 2 && len(rxPts) == len(txPts) {
+			pts := make([]SeriesPoint, len(rxPts))
+			for i := range rxPts {
+				label := "Now"
+				if i < len(rxPts)-1 {
+					label = formatAgo(now.Sub(rxPts[i].Timestamp))
+				}
+				pts[i] = SeriesPoint{Label: label, RxBps: rxPts[i].Avg, TxBps: txPts[i].Avg}
+			}
+			return pts
+		}
+	}
+	return s.InterfaceSeries(name, buckets)
+}
+
+// CPUSeriesRange returns bucket labels, total CPU % series, and per-core CPU %
+// series for rangeID, preferring persisted T2 history when populated.
+func (s *Store) CPUSeriesRange(rangeID string, buckets int) (labels []string, total []int, cores [][]int) {
+	s.mu.RLock()
+	rf := s.persist
+	nCores := len(s.cpuCores)
+	s.mu.RUnlock()
+
+	if rf != nil && buckets >= 2 {
+		dur := rangeDuration(rangeID)
+		now := time.Now().UTC()
+		keys := []string{"sys:cpu:total_pct"}
+		for c := 0; c < nCores; c++ {
+			keys = append(keys, "sys:cpu:core"+formatInt(c)+"_pct")
+		}
+		persisted := rf.ReadRange(keys, now.Add(-dur), now, buckets)
+		totPts := persisted["sys:cpu:total_pct"]
+		if len(totPts) >= 2 {
+			n := len(totPts)
+			labels = make([]string, n)
+			total = make([]int, n)
+			for i, pt := range totPts {
+				if i == n-1 {
+					labels[i] = "Latest"
+				} else {
+					labels[i] = formatAgo(now.Sub(pt.Timestamp))
+				}
+				total[i] = int(math.Round(pt.Avg))
+			}
+			if nCores > 0 {
+				cores = make([][]int, nCores)
+				for c := 0; c < nCores; c++ {
+					cPts := persisted["sys:cpu:core"+formatInt(c)+"_pct"]
+					cores[c] = make([]int, n)
+					for i := 0; i < n && i < len(cPts); i++ {
+						cores[c][i] = int(math.Round(cPts[i].Avg))
+					}
+				}
+			}
+			return labels, total, cores
+		}
+	}
+	return s.CPUSeries(buckets)
+}
+
+func rangeDuration(rangeID string) time.Duration {
+	switch rangeID {
+	case "6h":
+		return 6 * time.Hour
+	case "24h":
+		return 24 * time.Hour
+	case "7d":
+		return 7 * 24 * time.Hour
+	default:
+		return time.Hour
+	}
 }
 
 // CPUSeries returns bucket labels, total CPU % series, and per-core CPU % series.
