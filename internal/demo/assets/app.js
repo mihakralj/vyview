@@ -140,6 +140,68 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       badge.classList.toggle('live-badge', ok)
     }
 
+    const syncAttributes = (cur, next) => {
+      for (const attr of Array.from(cur.attributes)) {
+        if (attr.name === 'open' && cur.tagName === 'DETAILS') continue
+        if (attr.name === 'hidden' && cur.hasAttribute('data-column')) continue
+        if (!next.hasAttribute(attr.name)) cur.removeAttribute(attr.name)
+      }
+      for (const attr of Array.from(next.attributes)) {
+        if (attr.name === 'open' && cur.tagName === 'DETAILS') continue
+        if (attr.name === 'hidden' && cur.hasAttribute('data-column')) continue
+        if (cur.getAttribute(attr.name) !== attr.value) {
+          cur.setAttribute(attr.name, attr.value)
+        }
+      }
+    }
+
+    const morphChildren = (curParent, nextParent) => {
+      const curNodes = Array.from(curParent.childNodes)
+      const nextNodes = Array.from(nextParent.childNodes)
+      const maxLen = Math.max(curNodes.length, nextNodes.length)
+      for (let i = 0; i < maxLen; i++) {
+        const cur = curNodes[i]
+        const next = nextNodes[i]
+        if (!cur && next) {
+          curParent.appendChild(next.cloneNode(true))
+          continue
+        }
+        if (cur && !next) {
+          curParent.removeChild(cur)
+          continue
+        }
+        if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
+          curParent.replaceChild(next.cloneNode(true), cur)
+          continue
+        }
+        if (cur.nodeType === Node.TEXT_NODE || cur.nodeType === Node.COMMENT_NODE) {
+          if (cur.nodeValue !== next.nodeValue) cur.nodeValue = next.nodeValue
+          continue
+        }
+        if (cur.nodeType !== Node.ELEMENT_NODE) continue
+        // Never touch live <vy-chart> instances with matching metric/range.
+        if (cur.tagName === 'VY-CHART' &&
+            cur.id === next.id &&
+            cur.dataset.metric === next.dataset.metric &&
+            cur.dataset.range === next.dataset.range) {
+          continue
+        }
+        // Preserve active form inputs so typing or column toggles never reset.
+        if (cur.matches('input, select, textarea')) {
+          if (document.activeElement === cur || cur.hasAttribute('data-column-choice')) continue
+        }
+        // Update SVG graphics cleanly in place without tearing down parent cells.
+        if (cur.namespaceURI === 'http://www.w3.org/2000/svg') {
+          if (cur.outerHTML !== next.outerHTML) {
+            curParent.replaceChild(next.cloneNode(true), cur)
+          }
+          continue
+        }
+        syncAttributes(cur, next)
+        morphChildren(cur, next)
+      }
+    }
+
     const connect = () => {
       if (es || document.hidden || !main) return
       es = new EventSource(streamURL)
@@ -163,29 +225,18 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
           return
         }
         if (!payload || typeof payload.html !== 'string') return
-        const openDetails = Array.from(main.querySelectorAll('details')).map((el) => el.open)
-        const tableWrap = main.querySelector('.table-wrap')
-        const scrollLeft = tableWrap ? tableWrap.scrollLeft : 0
-        // Preserve mounted <vy-chart> instances across DOM patches so uPlot
-        // canvases keep streaming smoothly without flicker or losing zoom.
-        const keptCharts = new Map()
-        main.querySelectorAll('vy-chart[id]').forEach((el) => keptCharts.set(el.id, el))
         const tmp = document.createElement('div')
         tmp.innerHTML = payload.html
-        keptCharts.forEach((existing, id) => {
-          const nextEl = tmp.querySelector(`vy-chart[id="${CSS.escape(id)}"]`)
-          if (nextEl && nextEl.dataset.metric === existing.dataset.metric && nextEl.dataset.range === existing.dataset.range) {
-            nextEl.replaceWith(existing)
-          }
-        })
-        main.replaceChildren(...tmp.childNodes)
-        const nextDetails = main.querySelectorAll('details')
-        openDetails.forEach((isOpen, idx) => {
-          if (isOpen && nextDetails[idx]) nextDetails[idx].open = true
-        })
-        const nextTableWrap = main.querySelector('.table-wrap')
-        if (nextTableWrap && scrollLeft > 0) nextTableWrap.scrollLeft = scrollLeft
-        initColumnChooser()
+        morphChildren(main, tmp)
+        // Re-apply saved column visibility without re-binding listeners.
+        const chooser = document.querySelector('[data-columns]')
+        if (chooser) {
+          chooser.querySelectorAll('[data-column-choice]').forEach((control) => {
+            document.querySelectorAll(`[data-column="${control.dataset.columnChoice}"]`).forEach((cell) => {
+              cell.hidden = !control.checked
+            })
+          })
+        }
       })
     }
 

@@ -54,6 +54,8 @@ class VyChart extends HTMLElement {
   connectedCallback() {
     if (this._mounted) return
     this._mounted = true
+    const h = Number(this.dataset.height) || 220
+    this.style.minHeight = `${h + 28}px`
     this._uplot = null
     this._data = null
     this._meta = null
@@ -65,16 +67,20 @@ class VyChart extends HTMLElement {
   }
 
   disconnectedCallback() {
-    window.removeEventListener('vyview:tick', this._onTick)
-    if (this._resizeObs) {
-      this._resizeObs.disconnect()
-      this._resizeObs = null
-    }
-    if (this._uplot) {
-      this._uplot.destroy()
-      this._uplot = null
-    }
-    this._mounted = false
+    // Defer teardown to a microtask so DOM moves never destroy an active uPlot canvas.
+    queueMicrotask(() => {
+      if (this.isConnected) return
+      window.removeEventListener('vyview:tick', this._onTick)
+      if (this._resizeObs) {
+        this._resizeObs.disconnect()
+        this._resizeObs = null
+      }
+      if (this._uplot) {
+        this._uplot.destroy()
+        this._uplot = null
+      }
+      this._mounted = false
+    })
   }
 
   async _load() {

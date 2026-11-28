@@ -279,10 +279,10 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return rc.Flush()
 		}
 
-		if err := sendPatch(tmplName, viewData); err != nil {
+		if err := sendTick(); err != nil {
 			return
 		}
-		if err := sendTick(); err != nil {
+		if err := sendPatch(tmplName, viewData); err != nil {
 			return
 		}
 
