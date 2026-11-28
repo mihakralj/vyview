@@ -81,6 +81,7 @@ const (
 type InterfaceSnapshot struct {
 	Interfaces   []Interface
 	DefaultRoute *DefaultRoute
+	Neighbors    []Neighbor
 }
 
 type DefaultRoute struct {

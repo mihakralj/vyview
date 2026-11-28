@@ -15,6 +15,8 @@ import (
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/routing"
+	"github.com/mihakralj/vyview/internal/services"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
 )
@@ -127,9 +129,9 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 			forbid: []string{"phone peer"},
 		},
 		{
-			path:   "/firewall",
-			want:   []string{"Live collector not yet wired"},
-			forbid: []string{"WAN-IN"},
+			path:   "/conntrack",
+			want:   []string{"vyview-probe"},
+			forbid: []string{"Flow 41"},
 		},
 	}
 
@@ -247,6 +249,70 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 			for _, f := range tc.forbid {
 				if strings.Contains(body, f) {
 					t.Errorf("GET %s: leaked forbidden %q", tc.path, f)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveRoutingClientsServicesFirewallDataplane(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{
+		Hostname:  "vyos-rt",
+		Conntrack: &system.ConntrackCount{Count: 1500, Max: 262144},
+	}, collect.InterfaceSnapshot{
+		DefaultRoute: &collect.DefaultRoute{Family: 4, Gateway: "192.168.1.1", IfIndex: 3, IfName: "eth0"},
+		Interfaces: []collect.Interface{
+			{Index: 3, Name: "eth0", Kind: "Ethernet", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, SpeedMbps: 1000, MTU: 1500, VRF: "default"},
+		},
+		Neighbors: []collect.Neighbor{
+			{IP: "192.168.1.165", Family: 4, MAC: "be:85:68:c5:ca:8b", RandomizedMAC: true, IfName: "eth0", State: "Delay"},
+		},
+	})
+
+	prov := NewProvider(store)
+	prov.ConfigRoot = fstest.MapFS{
+		"config/config.boot": {Data: []byte("firewall {\n  flowtable FT {\n    interface \"eth3\"\n    offload \"hardware\"\n  }\n  ipv4 {\n    forward {\n      filter {\n        rule 10 {\n          action \"offload\"\n          offload-target \"FT\"\n        }\n      }\n    }\n  }\n}\n")},
+	}
+	prov.RoutingFn = func(_ context.Context) (routing.Snapshot, error) {
+		return routing.Snapshot{
+			Routes: []routing.Route{{Prefix: "10.99.20.0/24", Family: 4, Protocol: "CONNECTED", VRF: "default", NextHop: "On-link", Interface: "eth4.20", Installed: true}},
+		}, nil
+	}
+	prov.ServicesFn = func(_ context.Context) services.Snapshot {
+		return services.Snapshot{
+			Chrony: &services.ChronyStatus{Reference: "216.239.35.8", Stratum: 2, OffsetMs: -0.03, Leap: "Normal"},
+			Units:  []services.UnitStatus{{Unit: "frr.service", DisplayName: "FRR routing suite", Active: "active", SubState: "running"}},
+		}
+	}
+
+	handler, err := demo.HandlerWithProvider(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/routing?tab=routes&ip=10.99.20.113", []string{"10.99.20.0/24", "CONNECTED", "eth4.20"}},
+		{"/clients", []string{"192.168.1.165", "Private MAC (LAA)", "eth0"}},
+		{"/topology", []string{"vyos-rt", "Default gateway (192.168.1.1)", "1 neighbors"}},
+		{"/services", []string{"NTP (chrony)", "216.239.35.8", "FRR routing suite"}},
+		{"/firewall", []string{"Rule 10", "target FT", "offload"}},
+		{"/firewall?tab=flowtables", []string{"Flowtable FT", "hardware", "eth3"}},
+		{"/dataplane", []string{"Flowtable FT", "hardware offload", "1,500"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", tc.path, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("GET %s: missing %q", tc.path, w)
 				}
 			}
 		})

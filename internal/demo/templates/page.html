@@ -305,7 +305,7 @@
         </details>{{end}}
         {{if .Diagram}}<figure class="network-map" aria-labelledby="map-title">
           <figcaption id="map-title">Router topology · select a node</figcaption>
-          <div class="map-root"><strong>demo-router</strong><small>Example gateway</small></div>
+          <div class="map-root"><strong>{{.Shell.Hostname}}</strong><small>{{if .Shell.Live}}Live router{{else}}Example gateway{{end}}</small></div>
           <ul>{{range .Visual}}<li><a href="{{.Href}}"><strong>{{.Name}}</strong><span>{{.Value}}</span></a></li>{{end}}
           </ul>
         </figure>{{else if .Visual}}<div class="visual-grid" aria-label="Linked evidence">{{range .Visual}}<a

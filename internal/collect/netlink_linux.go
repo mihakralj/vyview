@@ -55,9 +55,12 @@ func CollectInterfaces() (InterfaceSnapshot, error) {
 		defRoute = ParseDefaultRoute(routeBuf, indexToName)
 	}
 
+	neighs, _ := CollectNeighbors(indexToName)
+
 	return InterfaceSnapshot{
 		Interfaces:   ordered,
 		DefaultRoute: defRoute,
+		Neighbors:    neighs,
 	}, nil
 }
 

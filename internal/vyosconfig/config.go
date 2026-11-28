@@ -530,3 +530,121 @@ func formatCommitSource(via string) string {
 		return via
 	}
 }
+
+// FirewallRule summarizes a configured rule under VyOS `firewall { ipv4|ipv6 ... }`.
+type FirewallRule struct {
+	Family      string // "IPv4" or "IPv6"
+	Chain       string // e.g. "forward/filter"
+	RuleID      string
+	Action      string
+	Match       string
+	Description string
+}
+
+// Flowtable summarizes a configured VyOS `firewall { flowtable <name> { ... } }`.
+type Flowtable struct {
+	Name       string
+	Offload    string
+	Interfaces []string
+}
+
+// ExtractFirewall reads configured rules and flowtables from a parsed config tree.
+func ExtractFirewall(root *Node) ([]FirewallRule, []Flowtable, string) {
+	if root == nil {
+		return nil, nil, ""
+	}
+	var fw *Node
+	for _, ch := range root.Children {
+		if ch.Name == "firewall" {
+			fw = ch
+			break
+		}
+	}
+	if fw == nil {
+		return nil, nil, ""
+	}
+
+	var rules []FirewallRule
+	var tables []Flowtable
+	var offloadDelay string
+
+	for _, child := range fw.Children {
+		if child.Name == "global-options" {
+			for _, g := range child.Children {
+				if g.Name == "hardware-offload-delay" {
+					offloadDelay = g.Value
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(child.Name, "flowtable ") {
+			ft := Flowtable{Name: strings.TrimPrefix(child.Name, "flowtable ")}
+			for _, f := range child.Children {
+				switch f.Name {
+				case "offload":
+					ft.Offload = f.Value
+				case "interface":
+					ft.Interfaces = append(ft.Interfaces, f.Value)
+				}
+			}
+			if ft.Offload == "" {
+				ft.Offload = "software"
+			}
+			tables = append(tables, ft)
+			continue
+		}
+		if child.Name == "ipv4" || child.Name == "ipv6" {
+			fam := "IPv4"
+			if child.Name == "ipv6" {
+				fam = "IPv6"
+			}
+			walkFirewallHooks(fam, "", child.Children, &rules)
+		}
+	}
+	return rules, tables, offloadDelay
+}
+
+func walkFirewallHooks(family, chainPath string, nodes []*Node, out *[]FirewallRule) {
+	for _, n := range nodes {
+		if strings.HasPrefix(n.Name, "rule ") {
+			r := FirewallRule{
+				Family: family,
+				Chain:  chainPath,
+				RuleID: strings.TrimPrefix(n.Name, "rule "),
+			}
+			var matchParts []string
+			for _, attr := range n.Children {
+				switch attr.Name {
+				case "action":
+					r.Action = attr.Value
+				case "description":
+					r.Description = attr.Value
+				case "offload-target":
+					matchParts = append(matchParts, "target "+attr.Value)
+				default:
+					if attr.Value != "" {
+						matchParts = append(matchParts, attr.Name+" "+attr.Value)
+					} else if len(attr.Children) > 0 {
+						matchParts = append(matchParts, attr.Name)
+					}
+				}
+			}
+			if r.Action == "" {
+				r.Action = "accept"
+			}
+			r.Match = strings.Join(matchParts, " · ")
+			if r.Match == "" {
+				r.Match = "any"
+			}
+			*out = append(*out, r)
+			continue
+		}
+		if len(n.Children) > 0 {
+			next := n.Name
+			if chainPath != "" {
+				next = chainPath + " / " + n.Name
+			}
+			walkFirewallHooks(family, next, n.Children, out)
+		}
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/routing"
+	"github.com/mihakralj/vyview/internal/services"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
@@ -26,12 +28,20 @@ type Provider struct {
 	hub        *sse.Hub
 	ConfigRoot fs.FS
 	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
+	RoutingFn  func(ctx context.Context) (routing.Snapshot, error)
+	ServicesFn func(ctx context.Context) services.Snapshot
 
-	cacheMu       sync.Mutex
-	journalCache  map[string]cachedJournal
-	configCache   vyosconfig.Snapshot
-	configCachedAt time.Time
-	hasConfigCache bool
+	cacheMu          sync.Mutex
+	journalCache     map[string]cachedJournal
+	configCache      vyosconfig.Snapshot
+	configCachedAt   time.Time
+	hasConfigCache   bool
+	routingCache     routing.Snapshot
+	routingCachedAt  time.Time
+	hasRoutingCache  bool
+	servicesCache    services.Snapshot
+	servicesCachedAt time.Time
+	hasServicesCache bool
 }
 
 type cachedJournal struct {
@@ -49,6 +59,8 @@ func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
 		hub:          hub,
 		ConfigRoot:   os.DirFS("/"),
 		JournalFn:    logs.Collect,
+		RoutingFn:    routing.Collect,
+		ServicesFn:   services.Collect,
 		journalCache: make(map[string]cachedJournal),
 	}
 }
@@ -223,6 +235,18 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.configPage(), nil
 	case path == "/logs":
 		return p.logsPage(ctx, rangeID), nil
+	case path == "/routing":
+		return p.routingPage(ctx), nil
+	case path == "/clients":
+		return p.clientsPage(snap, hasSnap), nil
+	case path == "/topology":
+		return p.topologyPage(ctx, snap, hasSnap), nil
+	case path == "/services":
+		return p.servicesPage(ctx), nil
+	case path == "/firewall":
+		return p.firewallPage(), nil
+	case path == "/dataplane":
+		return p.dataplanePage(snap, hasSnap), nil
 	case path == "/settings":
 		return demo.Page{
 			Path:        "/settings",
@@ -1002,6 +1026,22 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 		})
 	}
 
+	// Neighbors / Clients count (from live RTM_GETNEIGH)
+	if len(snap.Interfaces.Neighbors) > 0 {
+		reach := 0
+		for _, n := range snap.Interfaces.Neighbors {
+			if n.State == "Reachable" || n.State == "Delay" {
+				reach++
+			}
+		}
+		kpis = append(kpis, demo.KPI{
+			Name:   "Neighbors",
+			Value:  fmt.Sprintf("%d", len(snap.Interfaces.Neighbors)),
+			Detail: fmt.Sprintf("%d active · ARP/NDP", reach),
+			Status: "ok",
+		})
+	}
+
 	// Uptime
 	if snap.System.UptimeSeconds != nil {
 		kpis = append(kpis, demo.KPI{
@@ -1326,17 +1366,361 @@ func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
 	return page
 }
 
+func (p *Provider) loadRoutingCached(ctx context.Context) (routing.Snapshot, bool) {
+	p.cacheMu.Lock()
+	if p.hasRoutingCache && time.Since(p.routingCachedAt) < 5*time.Second {
+		snap := p.routingCache
+		p.cacheMu.Unlock()
+		return snap, true
+	}
+	fn := p.RoutingFn
+	p.cacheMu.Unlock()
+	if fn == nil {
+		return routing.Snapshot{}, false
+	}
+	snap, err := fn(ctx)
+	if err != nil {
+		return routing.Snapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.routingCache = snap
+	p.routingCachedAt = time.Now()
+	p.hasRoutingCache = true
+	p.cacheMu.Unlock()
+	return snap, true
+}
+
+func (p *Provider) loadServicesCached(ctx context.Context) services.Snapshot {
+	p.cacheMu.Lock()
+	if p.hasServicesCache && time.Since(p.servicesCachedAt) < 5*time.Second {
+		snap := p.servicesCache
+		p.cacheMu.Unlock()
+		return snap
+	}
+	fn := p.ServicesFn
+	p.cacheMu.Unlock()
+	if fn == nil {
+		return services.Snapshot{}
+	}
+	snap := fn(ctx)
+	p.cacheMu.Lock()
+	p.servicesCache = snap
+	p.servicesCachedAt = time.Now()
+	p.hasServicesCache = true
+	p.cacheMu.Unlock()
+	return snap
+}
+
+func (p *Provider) routingPage(ctx context.Context) demo.Page {
+	page := demo.Page{
+		Path:        "/routing",
+		Title:       "Routing",
+		Description: "Live FRR RIB/FIB routes (with longest-prefix IP lookup) and BGP/BFD peer state.",
+		Source:      "FRR vtysh JSON (allowlisted read-only)",
+		Sections: []demo.Section{
+			{ID: "routes", Title: "RIB / FIB", Columns: []string{"Next hop", "Protocol", "Interface", "VRF"}},
+			{ID: "neighbors", Title: "Neighbors", Columns: []string{"Protocol", "ASN / Info", "Prefixes / Uptime"}},
+		},
+	}
+	rSnap, ok := p.loadRoutingCached(ctx)
+	if !ok {
+		page.Description = "FRR routing snapshot unavailable (requires frrvty group access to vtysh)."
+		return page
+	}
+	for i, rt := range rSnap.Routes {
+		st := "Installed"
+		if !rt.Installed {
+			st = "Inactive"
+		}
+		rel := ""
+		if rt.Interface != "" && rt.Interface != "—" {
+			rel = "/interfaces/" + rt.Interface
+		}
+		det := fmt.Sprintf("IPv%d %s route in VRF %s (AD %d / metric %d", rt.Family, rt.Protocol, rt.VRF, rt.Distance, rt.Metric)
+		if rt.Uptime != "" {
+			det += ", up " + rt.Uptime
+		}
+		det += ")."
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("rt-%d", i),
+			Name:    rt.Prefix,
+			Status:  st,
+			Detail:  det,
+			Related: rel,
+			Values:  []string{rt.NextHop, rt.Protocol, rt.Interface, rt.VRF},
+		})
+	}
+	for i, nb := range rSnap.Neighbors {
+		info := nb.ASN
+		if info == "" {
+			info = nb.Interface
+		}
+		extra := nb.Uptime
+		if nb.Protocol == "BGP" {
+			extra = fmt.Sprintf("%d prefixes · %s", nb.Prefixes, nb.Uptime)
+		}
+		rel := "/routing"
+		if nb.Interface != "" {
+			rel = "/interfaces/" + nb.Interface
+		}
+		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			ID:      fmt.Sprintf("nb-%d", i),
+			Name:    nb.Peer,
+			Status:  nb.State,
+			Detail:  fmt.Sprintf("%s neighbor %s (%s).", nb.Protocol, nb.Peer, info),
+			Related: rel,
+			Values:  []string{nb.Protocol, info, extra},
+		})
+	}
+	return page
+}
+
+func (p *Provider) clientsPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/clients",
+		Title:       "Traffic & Clients",
+		Description: "Live kernel ARP/NDP neighbor cache across router interfaces and VLANs.",
+		Source:      "Linux Netlink RTM_GETNEIGH",
+		Sections: []demo.Section{
+			{ID: "talkers", Title: "Neighbors & clients", Columns: []string{"Interface", "MAC", "Identity", "Family"}},
+		},
+	}
+	if !hasSnap {
+		return page
+	}
+	for i, n := range snap.Interfaces.Neighbors {
+		identity := "Hardware MAC"
+		if n.RandomizedMAC {
+			identity = "Private MAC (LAA)"
+		} else if n.MAC == "—" {
+			identity = "No link-layer address"
+		}
+		rel := "/interfaces"
+		if n.IfName != "" {
+			rel = "/interfaces/" + n.IfName
+		}
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("neigh-%d", i),
+			Name:    n.IP,
+			Status:  n.State,
+			Detail:  fmt.Sprintf("Observed on %s (%s, %s).", n.IfName, n.MAC, identity),
+			Related: rel,
+			MAC:     n.MAC,
+			Values:  []string{n.IfName, n.MAC, identity, fmt.Sprintf("IPv%d", n.Family)},
+		})
+	}
+	return page
+}
+
+func (p *Provider) topologyPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/topology",
+		Title:       "Topology",
+		Description: "Live L2/L3 interface topology, neighbor counts, and default gateway.",
+		Source:      "Netlink links, routes & neighbors",
+		Sections: []demo.Section{
+			{ID: "nodes", Title: "Nodes", Columns: []string{"Via", "Neighbors / Detail"}},
+		},
+	}
+	if !hasSnap {
+		return page
+	}
+	neighCount := map[string]int{}
+	for _, n := range snap.Interfaces.Neighbors {
+		neighCount[n.IfName]++
+	}
+	var nodes []demo.Record
+	if def := snap.Interfaces.DefaultRoute; def != nil && def.IfName != "" {
+		gw := def.Gateway
+		if gw == "" {
+			gw = "point-to-point"
+		}
+		nodes = append(nodes, demo.Record{
+			ID:      "wan-gw",
+			Name:    "Default gateway (" + gw + ")",
+			Status:  "Up",
+			Detail:  fmt.Sprintf("IPv%d default route via %s.", def.Family, def.IfName),
+			Related: "/interfaces/" + def.IfName,
+			Values:  []string{def.IfName, "Default route"},
+		})
+	}
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal || iface.Kind == "Loopback" || !iface.LinkUp {
+			continue
+		}
+		via := iface.Kind
+		if iface.Parent != "" {
+			via += " on " + iface.Parent
+		} else if iface.SpeedMbps > 0 {
+			via = formatSpeedShort(iface.SpeedMbps)
+		}
+		det := fmt.Sprintf("%d neighbors", neighCount[iface.Name])
+		if r, ok := snap.Rates[iface.Name]; ok && r.HasRate {
+			det += fmt.Sprintf(" · %s ↓ / %s ↑", formatRate(r.RxBps), formatRate(r.TxBps))
+		}
+		nodes = append(nodes, demo.Record{
+			ID:      "node-" + iface.Name,
+			Name:    iface.Name,
+			Status:  iface.State,
+			Detail:  iface.Description,
+			Related: "/interfaces/" + iface.Name,
+			Values:  []string{via, det},
+		})
+	}
+	if rSnap, ok := p.loadRoutingCached(ctx); ok {
+		for i, nb := range rSnap.Neighbors {
+			nodes = append(nodes, demo.Record{
+				ID:      fmt.Sprintf("peer-%d", i),
+				Name:    nb.Protocol + " " + nb.Peer,
+				Status:  nb.State,
+				Detail:  fmt.Sprintf("Routing peer %s (%s).", nb.Peer, nb.ASN),
+				Related: "/routing",
+				Values:  []string{nb.ASN, nb.State},
+			})
+		}
+	}
+	page.Sections[0].Records = nodes
+	return page
+}
+
+func (p *Provider) servicesPage(ctx context.Context) demo.Page {
+	page := demo.Page{
+		Path:        "/services",
+		Title:       "Services",
+		Description: "Live NTP synchronization and VyOS router daemon health.",
+		Source:      "chronyc & systemd unit status",
+		Sections: []demo.Section{
+			{ID: "status", Title: "Status", Columns: []string{"Reading", "Detail"}},
+		},
+	}
+	sSnap := p.loadServicesCached(ctx)
+	var recs []demo.Record
+	if c := sSnap.Chrony; c != nil {
+		st := "Healthy"
+		if c.Stratum == 0 || c.Stratum >= 16 || c.Leap == "Not synchronised" {
+			st = "Warning"
+		}
+		recs = append(recs, demo.Record{
+			ID:      "ntp-chrony",
+			Name:    "NTP (chrony)",
+			Status:  st,
+			Detail:  fmt.Sprintf("Synchronized to %s (stratum %d, offset %s, skew %.3f ppm, leap %s).", c.Reference, c.Stratum, c.FormatOffset(), c.SkewPPM, c.Leap),
+			Related: "/system",
+			Values:  []string{c.FormatOffset() + " offset", fmt.Sprintf("Stratum %d · %s", c.Stratum, c.Reference)},
+		})
+	}
+	for _, u := range sSnap.Units {
+		st := "Healthy"
+		if u.Active == "failed" {
+			st = "Warning"
+		} else if u.Active != "active" {
+			st = "Stopped"
+		}
+		recs = append(recs, demo.Record{
+			ID:      "unit-" + u.Unit,
+			Name:    u.DisplayName,
+			Status:  st,
+			Detail:  u.Unit + " · " + u.Description,
+			Related: u.Related,
+			Values:  []string{u.Active + " (" + u.SubState + ")", u.Unit},
+		})
+	}
+	page.Sections[0].Records = recs
+	return page
+}
+
+func (p *Provider) firewallPage() demo.Page {
+	page := demo.Page{
+		Path:        "/firewall",
+		Title:       "Firewall",
+		Description: "Configured VyOS firewall chains, rules, and hardware flowtables (per-rule nftables counters arrive with vyview-probe).",
+		Source:      "/config/config.boot (firewall stanza)",
+		Sections: []demo.Section{
+			{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
+			{ID: "flowtables", Title: "Flowtables", Columns: []string{"Offload", "Interfaces"}},
+		},
+	}
+	cfg, ok := p.loadConfigCached()
+	if !ok {
+		return page
+	}
+	rules, tables, _ := vyosconfig.ExtractFirewall(cfg.Root)
+	for i, r := range rules {
+		det := r.Description
+		if det == "" {
+			det = fmt.Sprintf("%s %s rule %s (%s).", r.Family, r.Chain, r.RuleID, r.Match)
+		}
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("fw-%d", i),
+			Name:    "Rule " + r.RuleID,
+			Status:  strings.ToUpper(r.Action[:min(1, len(r.Action))]) + r.Action[min(1, len(r.Action)):],
+			Detail:  det,
+			Related: "/dataplane",
+			Values:  []string{r.Family, r.Chain, r.Match, r.Action},
+		})
+	}
+	for _, ft := range tables {
+		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			ID:      "ft-" + ft.Name,
+			Name:    "Flowtable " + ft.Name,
+			Status:  "Active",
+			Detail:  fmt.Sprintf("Firewall flowtable %s with %s offload across %s.", ft.Name, ft.Offload, strings.Join(ft.Interfaces, ", ")),
+			Related: "/dataplane",
+			Values:  []string{ft.Offload, strings.Join(ft.Interfaces, ", ")},
+		})
+	}
+	return page
+}
+
+func (p *Provider) dataplanePage(snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/dataplane",
+		Title:       "Dataplane & Offload",
+		Description: "Configured hardware flowtable offload and live kernel conntrack occupancy.",
+		Source:      "/config/config.boot & /proc/sys/net/netfilter",
+		Sections: []demo.Section{
+			{ID: "offload", Title: "Offload", Columns: []string{"Mode / Reading", "Detail"}},
+		},
+	}
+	var recs []demo.Record
+	if cfg, ok := p.loadConfigCached(); ok {
+		_, tables, delay := vyosconfig.ExtractFirewall(cfg.Root)
+		for _, ft := range tables {
+			det := "Devices: " + strings.Join(ft.Interfaces, ", ")
+			if delay != "" {
+				det += " · delay " + delay + " ms"
+			}
+			recs = append(recs, demo.Record{
+				ID:      "dp-" + ft.Name,
+				Name:    "Flowtable " + ft.Name,
+				Status:  "Active",
+				Detail:  "Kernel netfilter flowtable configured in VyOS firewall.",
+				Related: "/firewall",
+				Values:  []string{ft.Offload + " offload", det},
+			})
+		}
+	}
+	if hasSnap && snap.System.Conntrack != nil {
+		ct := snap.System.Conntrack
+		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
+		recs = append(recs, demo.Record{
+			ID:      "dp-conntrack",
+			Name:    "Conntrack entries",
+			Status:  "Active",
+			Detail:  fmt.Sprintf("%s of %s max conntrack entries (%.1f%%).", formatCount(ct.Count), formatCount(ct.Max), pct),
+			Related: "/system",
+			Values:  []string{formatCount(ct.Count), fmt.Sprintf("of %s (%.1f%%)", formatCount(ct.Max), pct)},
+		})
+	}
+	page.Sections[0].Records = recs
+	return page
+}
+
 func unimplementedPage(path string) (demo.Page, bool) {
 	titles := map[string]string{
-		"/clients":       "Traffic & Clients",
-		"/routing":       "Routing",
-		"/firewall":      "Firewall",
 		"/conntrack":     "Conntrack & NAT",
 		"/vpn/wireguard": "WireGuard",
 		"/qos":           "QoS",
-		"/topology":      "Topology",
-		"/services":      "Services",
-		"/dataplane":     "Dataplane (ASK2)",
 		"/diagnostics":   "Diagnostics",
 	}
 	title, ok := titles[path]
@@ -1346,8 +1730,8 @@ func unimplementedPage(path string) (demo.Page, bool) {
 	return demo.Page{
 		Path:        path,
 		Title:       title,
-		Description: "Live collector not yet wired for this view (Overview, Interfaces, System, Health, Configuration, and Logs are live).",
-		Source:      "Not yet collected",
+		Description: "Requires CAP_NET_ADMIN vyview-probe helper (planned for Slice #6) for live per-flow conntrack, WireGuard peers, tc qdiscs, and probes.",
+		Source:      "Planned for vyview-probe",
 		Sections: []demo.Section{
 			{ID: "overview", Title: "Overview", Columns: []string{"Status"}},
 		},

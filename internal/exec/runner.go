@@ -16,8 +16,13 @@ const (
 	maxOutputBytes = 2 << 20 // 2 MiB hard output cap
 )
 
-// JournalctlPath is the allowlisted absolute path to systemd's journalctl binary.
-var JournalctlPath = "/usr/bin/journalctl"
+// Allowlisted absolute binary paths (no shell, no dynamic binary names).
+var (
+	JournalctlPath = "/usr/bin/journalctl"
+	VtyshPath      = "/usr/bin/vtysh"
+	ChronycPath    = "/usr/bin/chronyc"
+	SystemctlPath  = "/usr/bin/systemctl"
+)
 
 // RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
 // command with strictly typed, bounded parameters (no shell invocation, minimal env).
@@ -38,6 +43,34 @@ func RunJournalJSON(ctx context.Context, lines int, since string) ([]byte, error
 		}
 	}
 	return runAllowlisted(ctx, JournalctlPath, args)
+}
+
+// RunVtyshJSON executes one of the compile-time allowlisted read-only FRR JSON queries.
+func RunVtyshJSON(ctx context.Context, query string) ([]byte, error) {
+	var cmd string
+	switch query {
+	case "ip-route":
+		cmd = "show ip route json"
+	case "ipv6-route":
+		cmd = "show ipv6 route json"
+	case "bgp-summary":
+		cmd = "show bgp summary json"
+	case "bfd-peers":
+		cmd = "show bfd peers json"
+	default:
+		return nil, fmt.Errorf("disallowed vtysh query %q", query)
+	}
+	return runAllowlisted(ctx, VtyshPath, []string{"-c", cmd})
+}
+
+// RunChronyTracking executes read-only `chronyc -c tracking`.
+func RunChronyTracking(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, ChronycPath, []string{"-c", "tracking"})
+}
+
+// RunSystemctlServices lists systemd service states read-only.
+func RunSystemctlServices(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, SystemctlPath, []string{"list-units", "--type=service", "--all", "--no-pager", "--no-legend", "--plain"})
 }
 
 func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, error) {
