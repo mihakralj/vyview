@@ -13,6 +13,7 @@ import (
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/logs"
+	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/routing"
 	"github.com/mihakralj/vyview/internal/services"
@@ -22,10 +23,11 @@ import (
 )
 
 // Provider adapts live router telemetry from a ring.Store into the read-only
-// demo.Provider, demo.MetaProvider, and demo.StreamProvider contracts.
+// demo.Provider, demo.MetaProvider, demo.StreamProvider, and demo.SeriesProvider contracts.
 type Provider struct {
 	store      *ring.Store
 	hub        *sse.Hub
+	Probe      *probe.Client
 	ConfigRoot fs.FS
 	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
 	RoutingFn  func(ctx context.Context) (routing.Snapshot, error)
@@ -42,6 +44,25 @@ type Provider struct {
 	servicesCache    services.Snapshot
 	servicesCachedAt time.Time
 	hasServicesCache bool
+	nftCache         probe.NftSnapshot
+	nftCachedAt      time.Time
+	hasNftCache      bool
+	ctCache          probe.ConntrackSnapshot
+	ctCachedAt       time.Time
+	hasCTCache       bool
+	qdiscCache       []probe.Qdisc
+	qdiscCachedAt    time.Time
+	hasQdiscCache    bool
+	wgCache          probe.WGSnapshot
+	wgCachedAt       time.Time
+	hasWGCache       bool
+	modCache         map[string]cachedModule
+}
+
+type cachedModule struct {
+	info probe.ModuleInfo
+	ok   bool
+	at   time.Time
 }
 
 type cachedJournal struct {
@@ -235,7 +256,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.interfacesPage(snap, hasSnap), nil
 	case strings.HasPrefix(path, "/interfaces/"):
 		name := strings.TrimPrefix(path, "/interfaces/")
-		return p.interfaceDetailPage(name, rangeID, snap, hasSnap)
+		return p.interfaceDetailPage(ctx, name, rangeID, snap, hasSnap)
 	case path == "/system":
 		return p.systemPage(rangeID, snap, hasSnap), nil
 	case path == "/health":
@@ -253,9 +274,15 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/services":
 		return p.servicesPage(ctx), nil
 	case path == "/firewall":
-		return p.firewallPage(), nil
+		return p.firewallPage(ctx), nil
+	case path == "/conntrack":
+		return p.conntrackPage(ctx), nil
+	case path == "/qos":
+		return p.qosPage(ctx), nil
+	case path == "/vpn/wireguard":
+		return p.wireguardPage(ctx), nil
 	case path == "/dataplane":
-		return p.dataplanePage(snap, hasSnap), nil
+		return p.dataplanePage(ctx, snap, hasSnap), nil
 	case path == "/settings":
 		return demo.Page{
 			Path:        "/settings",
@@ -427,7 +454,7 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 	return page
 }
 
-func (p *Provider) interfaceDetailPage(name, rangeID string, snap ring.Snapshot, hasSnap bool) (demo.Page, error) {
+func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string, snap ring.Snapshot, hasSnap bool) (demo.Page, error) {
 	if !hasSnap {
 		return demo.Page{}, demo.ErrNotFound
 	}
@@ -554,6 +581,47 @@ func (p *Provider) interfaceDetailPage(name, rangeID string, snap ring.Snapshot,
 			{ID: "counters", Title: "Counters", Columns: []string{"Total", "Rate / Window"}, Records: counterRecords},
 			{ID: "addresses", Title: "Addresses", Columns: []string{"Address", "Scope"}, Records: addrRecords},
 		},
+	}
+
+	// Enrich physical Ethernet/SFP+ interfaces with live transceiver / DOM data from vyview-probe.
+	if target.Kind == "Ethernet" && target.Depth == 0 {
+		if mod, ok := p.loadModuleCached(ctx, target.Name); ok && (mod.PartNumber != "" || mod.Vendor != "" || mod.HasDOM) {
+			var modRecs []demo.Record
+			if mod.Vendor != "" || mod.PartNumber != "" {
+				modRecs = append(modRecs, demo.Record{
+					ID: "mod-id", Name: "Transceiver", Status: "Present",
+					Detail: strings.TrimSpace(mod.Vendor + " " + mod.PartNumber),
+					Values: []string{strings.TrimSpace(mod.Vendor + " " + mod.PartNumber), mod.Connector},
+				})
+			}
+			if mod.Transceiver != "" || mod.Length != "" {
+				modRecs = append(modRecs, demo.Record{
+					ID: "mod-type", Name: "Media / Cable", Status: "OK",
+					Detail: mod.Transceiver + " · " + mod.Length,
+					Values: []string{mod.Transceiver, mod.Length},
+				})
+			}
+			if mod.HasDOM {
+				detail.HasOptics = true
+				detail.Optics = []demo.OpticalReading{
+					{Name: "TX power", Value: fmt.Sprintf("%.2f dBm", mod.TxPowerDBm), Unit: "dBm", Status: "OK", Reading: mod.TxPowerDBm, AlarmLow: -12, WarningLow: -8, WarningHigh: 0, AlarmHigh: 2, Optimum: -3},
+					{Name: "RX power", Value: fmt.Sprintf("%.2f dBm", mod.RxPowerDBm), Unit: "dBm", Status: "OK", Reading: mod.RxPowerDBm, AlarmLow: -15, WarningLow: -10, WarningHigh: 0, AlarmHigh: 2, Optimum: -5},
+					{Name: "Temperature", Value: fmt.Sprintf("%.1f °C", mod.TempC), Unit: "°C", Status: "OK", Reading: mod.TempC, AlarmLow: -10, WarningLow: -5, WarningHigh: 75, AlarmHigh: 85, Optimum: 40},
+					{Name: "Supply", Value: fmt.Sprintf("%.2f V", mod.VoltageV), Unit: "V", Status: "OK", Reading: mod.VoltageV, AlarmLow: 3.0, WarningLow: 3.13, WarningHigh: 3.47, AlarmHigh: 3.6, Optimum: 3.3},
+					{Name: "Laser bias", Value: fmt.Sprintf("%.1f mA", mod.BiasMA), Unit: "mA", Status: "OK", Reading: mod.BiasMA, AlarmLow: 1, WarningLow: 2, WarningHigh: 12, AlarmHigh: 15, Optimum: 7},
+				}
+				modRecs = append(modRecs,
+					demo.Record{ID: "dom-rx", Name: "RX optical power", Status: "OK", Detail: "SFP DOM receiver power.", Values: []string{fmt.Sprintf("%.2f dBm", mod.RxPowerDBm), "DOM"}},
+					demo.Record{ID: "dom-tx", Name: "TX optical power", Status: "OK", Detail: "SFP DOM transmitter power.", Values: []string{fmt.Sprintf("%.2f dBm", mod.TxPowerDBm), "DOM"}},
+					demo.Record{ID: "dom-temp", Name: "Module temperature", Status: "OK", Detail: "SFP DOM temperature.", Values: []string{fmt.Sprintf("%.1f °C", mod.TempC), "DOM"}},
+				)
+			}
+			if len(modRecs) > 0 {
+				page.Sections = append(page.Sections, demo.Section{
+					ID: "optics", Title: "Transceiver", Columns: []string{"Value", "Detail"}, Records: modRecs,
+				})
+			}
+		}
 	}
 
 	if pts := p.store.InterfaceSeriesRange(target.Name, rangeID, 12); len(pts) >= 2 {
@@ -1653,11 +1721,168 @@ func (p *Provider) servicesPage(ctx context.Context) demo.Page {
 	return page
 }
 
-func (p *Provider) firewallPage() demo.Page {
+func (p *Provider) loadNftCached(ctx context.Context) (probe.NftSnapshot, bool) {
+	if p.Probe == nil {
+		return probe.NftSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.hasNftCache && time.Since(p.nftCachedAt) < 5*time.Second {
+		s := p.nftCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.Nft(ctx)
+	if err != nil {
+		return probe.NftSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.nftCache = s
+	p.nftCachedAt = time.Now()
+	p.hasNftCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
+func (p *Provider) loadConntrackCached(ctx context.Context) (probe.ConntrackSnapshot, bool) {
+	if p.Probe == nil {
+		return probe.ConntrackSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.hasCTCache && time.Since(p.ctCachedAt) < 3*time.Second {
+		s := p.ctCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.Conntrack(ctx, 200)
+	if err != nil {
+		return probe.ConntrackSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.ctCache = s
+	p.ctCachedAt = time.Now()
+	p.hasCTCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
+func (p *Provider) loadQdiscsCached(ctx context.Context) ([]probe.Qdisc, bool) {
+	if p.Probe == nil {
+		return nil, false
+	}
+	p.cacheMu.Lock()
+	if p.hasQdiscCache && time.Since(p.qdiscCachedAt) < 5*time.Second {
+		s := p.qdiscCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.Qdiscs(ctx)
+	if err != nil {
+		return nil, false
+	}
+	p.cacheMu.Lock()
+	p.qdiscCache = s
+	p.qdiscCachedAt = time.Now()
+	p.hasQdiscCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
+func (p *Provider) loadWGCached(ctx context.Context) (probe.WGSnapshot, bool) {
+	if p.Probe == nil {
+		return probe.WGSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.hasWGCache && time.Since(p.wgCachedAt) < 5*time.Second {
+		s := p.wgCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.WireGuard(ctx)
+	if err != nil {
+		return probe.WGSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.wgCache = s
+	p.wgCachedAt = time.Now()
+	p.hasWGCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
+func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.ModuleInfo, bool) {
+	if p.Probe == nil {
+		return probe.ModuleInfo{}, false
+	}
+	p.cacheMu.Lock()
+	if c, ok := p.modCache[iface]; ok && time.Since(c.at) < 30*time.Second {
+		p.cacheMu.Unlock()
+		return c.info, c.ok
+	}
+	p.cacheMu.Unlock()
+	info, err := p.Probe.Module(ctx, iface)
+	ok := err == nil
+	p.cacheMu.Lock()
+	if p.modCache == nil {
+		p.modCache = make(map[string]cachedModule)
+	}
+	p.modCache[iface] = cachedModule{info: info, ok: ok, at: time.Now()}
+	p.cacheMu.Unlock()
+	return info, ok
+}
+
+func (p *Provider) firewallPage(ctx context.Context) demo.Page {
+	if nft, ok := p.loadNftCached(ctx); ok && (len(nft.Rules) > 0 || len(nft.Flowtables) > 0) {
+		page := demo.Page{
+			Path:        "/firewall",
+			Title:       "Firewall",
+			Description: "Live nftables rule counters and hardware flowtables from vyview-probe.",
+			Source:      "nftables JSON via vyview-probe (CAP_NET_ADMIN)",
+			Sections: []demo.Section{
+				{ID: "chains", Title: "Chains & rules", Columns: []string{"Table / Chain", "Match", "Verdict", "Packets", "Bytes"}},
+				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Family / Table", "Offload", "Devices"}},
+			},
+		}
+		for i, r := range nft.Rules {
+			label := r.Comment
+			if label == "" {
+				label = fmt.Sprintf("handle %d", r.Handle)
+			}
+			verdictTitle := strings.ToUpper(r.Verdict[:min(1, len(r.Verdict))]) + r.Verdict[min(1, len(r.Verdict)):]
+			chainLoc := fmt.Sprintf("%s/%s · %s", r.Family, r.Table, r.Chain)
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID:      fmt.Sprintf("nft-%d", i),
+				Name:    label,
+				Status:  verdictTitle,
+				Detail:  fmt.Sprintf("%s · %s → %s (%s packets, %s).", chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)),
+				Related: "/conntrack",
+				Values:  []string{chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)},
+			})
+		}
+		for i, ft := range nft.Flowtables {
+			mode := "software"
+			if ft.Offload {
+				mode = "hardware offload"
+			}
+			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+				ID:      fmt.Sprintf("ft-%d", i),
+				Name:    ft.Name,
+				Status:  "Active",
+				Detail:  fmt.Sprintf("nftables flowtable %s (%s) across %s.", ft.Name, mode, strings.Join(ft.Devices, ", ")),
+				Related: "/dataplane",
+				Values:  []string{ft.Family + "/" + ft.Table, mode, strings.Join(ft.Devices, ", ")},
+			})
+		}
+		return page
+	}
+
 	page := demo.Page{
 		Path:        "/firewall",
 		Title:       "Firewall",
-		Description: "Configured VyOS firewall chains, rules, and hardware flowtables (per-rule nftables counters arrive with vyview-probe).",
+		Description: "Configured VyOS firewall chains and flowtables (start vyview-probe for live nftables packet/byte counters).",
 		Source:      "/config/config.boot (firewall stanza)",
 		Sections: []demo.Section{
 			{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
@@ -1696,17 +1921,185 @@ func (p *Provider) firewallPage() demo.Page {
 	return page
 }
 
-func (p *Provider) dataplanePage(snap ring.Snapshot, hasSnap bool) demo.Page {
+func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
+	page := demo.Page{
+		Path:        "/conntrack",
+		Title:       "Conntrack & NAT",
+		Description: "Live kernel connection tracking table, NAT translations, and offload path.",
+		Source:      "/proc/net/nf_conntrack via vyview-probe",
+		Sections: []demo.Section{
+			{ID: "flows", Title: "Active flows", Columns: []string{"Protocol", "Source", "Destination", "NAT", "Path"}},
+		},
+	}
+	ct, ok := p.loadConntrackCached(ctx)
+	if !ok {
+		page.Description = "Conntrack table unavailable (start vyview-probe service for CAP_NET_ADMIN read access)."
+		page.Source = "vyview-probe offline"
+		return page
+	}
+	offloadPct := 0.0
+	if ct.Total > 0 {
+		offloadPct = 100.0 * float64(ct.Offloaded) / float64(ct.Total)
+	}
+	page.Summaries = map[string][]demo.KPI{
+		"flows": {
+			{Name: "Total flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
+			{Name: "Offloaded", Value: fmt.Sprintf("%.1f%%", offloadPct), Detail: fmt.Sprintf("%d HW · %d FT", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload), Status: "ok"},
+			{Name: "Software", Value: formatCount(uint64(ct.Software)), Detail: "kernel conntrack", Status: "ok"},
+			{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "SNAT / DNAT active", Status: "ok"},
+		},
+	}
+	for i, fl := range ct.Flows {
+		natStr := fl.NAT
+		if natStr == "" {
+			natStr = "—"
+		}
+		det := fmt.Sprintf("%s %s %s → %s (reply %s → %s, TTL %ds, path %s).",
+			fl.Family, fl.Protocol, fl.Src, fl.Dst, fl.ReplySrc, fl.ReplyDst, fl.Timeout, fl.Path)
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("ct-%d", i),
+			Name:    fmt.Sprintf("%s · %s", fl.Protocol, fl.State),
+			Status:  fl.Path,
+			Detail:  det,
+			Related: "/dataplane",
+			Values:  []string{fl.Protocol, fl.Src, fl.Dst, natStr, fl.Path},
+		})
+	}
+	return page
+}
+
+func (p *Provider) qosPage(ctx context.Context) demo.Page {
+	page := demo.Page{
+		Path:        "/qos",
+		Title:       "QoS",
+		Description: "Live Linux traffic-control (tc) qdiscs, packet drops, overlimits, and backlog per interface.",
+		Source:      "tc qdisc JSON via vyview-probe",
+		Sections: []demo.Section{
+			{ID: "queues", Title: "Qdiscs & queues", Columns: []string{"Qdisc", "Packets", "Bytes", "Drops", "Backlog", "ECN"}},
+		},
+	}
+	qdiscs, ok := p.loadQdiscsCached(ctx)
+	if !ok {
+		page.Description = "QoS qdisc counters unavailable (start vyview-probe service)."
+		page.Source = "vyview-probe offline"
+		return page
+	}
+	for i, q := range qdiscs {
+		st := "Healthy"
+		if q.Drops > 0 || q.Overlimits > 0 {
+			st = "Warning"
+		}
+		ecn := "No"
+		if q.ECN {
+			ecn = "Yes"
+		}
+		name := q.Dev
+		if q.Parent != "" {
+			name += " (" + q.Parent + ")"
+		}
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("qd-%d", i),
+			Name:    name,
+			Status:  st,
+			Detail:  fmt.Sprintf("%s qdisc handle %s on %s: %s packets, %d drops, %d overlimits.", q.Kind, q.Handle, q.Dev, formatCount(q.Packets), q.Drops, q.Overlimits),
+			Related: "/interfaces/" + q.Dev,
+			Values:  []string{q.Kind, formatCount(q.Packets), formatBytes(q.Bytes), formatCount(q.Drops), formatBytes(q.Backlog), ecn},
+		})
+	}
+	return page
+}
+
+func (p *Provider) wireguardPage(ctx context.Context) demo.Page {
+	page := demo.Page{
+		Path:        "/vpn/wireguard",
+		Title:       "WireGuard",
+		Description: "Live WireGuard tunnels and peers (private keys and preshared keys are discarded at the probe boundary).",
+		Source:      "wg dump via vyview-probe (public metadata only)",
+		Sections: []demo.Section{
+			{ID: "peers", Title: "Peers", Columns: []string{"Tunnel", "Public key", "Endpoint", "Allowed IPs", "Handshake", "RX / TX", "Keepalive"}},
+			{ID: "tunnels", Title: "Tunnels", Columns: []string{"Public key", "Listen port", "Peers"}},
+		},
+	}
+	wg, ok := p.loadWGCached(ctx)
+	if !ok {
+		page.Description = "WireGuard probe unavailable (start vyview-probe service)."
+		page.Source = "vyview-probe offline"
+		return page
+	}
+	for i, peer := range wg.Peers {
+		st := "Healthy"
+		hsStr := "Never"
+		if peer.HandshakeAgeSec >= 0 {
+			hsStr = formatAgeSec(peer.HandshakeAgeSec)
+			if peer.HandshakeAgeSec > 180 {
+				st = "Stale"
+			}
+		} else {
+			st = "Idle"
+		}
+		pubShort := peer.PublicKey
+		if len(pubShort) > 16 {
+			pubShort = pubShort[:12] + "…"
+		}
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("wgp-%d", i),
+			Name:    pubShort,
+			Status:  st,
+			Detail:  fmt.Sprintf("Peer %s on %s (endpoint %s, allowed %s).", peer.PublicKey, peer.Interface, peer.Endpoint, peer.AllowedIPs),
+			Related: "/interfaces/" + peer.Interface,
+			Values:  []string{peer.Interface, pubShort, peer.Endpoint, peer.AllowedIPs, hsStr, formatBytes(peer.RxBytes) + " / " + formatBytes(peer.TxBytes), peer.PersistentKeepalv},
+		})
+	}
+	for _, iface := range wg.Interfaces {
+		pubShort := iface.PublicKey
+		if len(pubShort) > 16 {
+			pubShort = pubShort[:12] + "…"
+		}
+		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			ID:      "wgi-" + iface.Name,
+			Name:    iface.Name,
+			Status:  "Up",
+			Detail:  fmt.Sprintf("WireGuard interface %s listening on UDP %d (%d peers). Private key never read.", iface.Name, iface.ListenPort, iface.Peers),
+			Related: "/interfaces/" + iface.Name,
+			Values:  []string{pubShort, fmt.Sprintf("%d", iface.ListenPort), fmt.Sprintf("%d", iface.Peers)},
+		})
+	}
+	return page
+}
+
+func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/dataplane",
 		Title:       "Dataplane & Offload",
-		Description: "Configured hardware flowtable offload and live kernel conntrack occupancy.",
-		Source:      "/config/config.boot & /proc/sys/net/netfilter",
+		Description: "Live hardware/flowtable offload share, configured flowtables, and conntrack occupancy.",
+		Source:      "vyview-probe & /config/config.boot",
 		Sections: []demo.Section{
 			{ID: "offload", Title: "Offload", Columns: []string{"Mode / Reading", "Detail"}},
 		},
 	}
 	var recs []demo.Record
+	var meters []demo.Meter
+
+	if ct, ok := p.loadConntrackCached(ctx); ok && ct.Total > 0 {
+		offPct := 100.0 * float64(ct.Offloaded) / float64(ct.Total)
+		swPct := 100.0 - offPct
+		recs = append(recs,
+			demo.Record{
+				ID: "hardware", Name: "Offloaded flows", Status: "Active",
+				Detail:  fmt.Sprintf("%d hardware + %d flowtable offloaded out of %d active conntrack flows.", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload, ct.Total),
+				Related: "/conntrack", Values: []string{fmt.Sprintf("%.1f%%", offPct), fmt.Sprintf("%d flows", ct.Offloaded)},
+			},
+			demo.Record{
+				ID: "software", Name: "Software path", Status: "Active",
+				Detail:  fmt.Sprintf("%d flows handled by kernel software path.", ct.Software),
+				Related: "/conntrack", Values: []string{fmt.Sprintf("%.1f%%", swPct), fmt.Sprintf("%d flows", ct.Software)},
+			},
+		)
+		meters = append(meters,
+			demo.Meter{ID: "hardware", Label: "Offloaded share", Reading: fmt.Sprintf("%.1f%%", offPct), Value: ct.Offloaded, Capacity: ct.Total},
+			demo.Meter{ID: "software", Label: "Software share", Reading: fmt.Sprintf("%.1f%%", swPct), Value: ct.Software, Capacity: ct.Total},
+		)
+	}
 	if cfg, ok := p.loadConfigCached(); ok {
 		_, tables, delay := vyosconfig.ExtractFirewall(cfg.Root)
 		for _, ft := range tables {
@@ -1729,33 +2122,42 @@ func (p *Provider) dataplanePage(snap ring.Snapshot, hasSnap bool) demo.Page {
 		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
 		recs = append(recs, demo.Record{
 			ID:      "dp-conntrack",
-			Name:    "Conntrack entries",
+			Name:    "Conntrack table",
 			Status:  "Active",
 			Detail:  fmt.Sprintf("%s of %s max conntrack entries (%.1f%%).", formatCount(ct.Count), formatCount(ct.Max), pct),
-			Related: "/system",
+			Related: "/conntrack",
 			Values:  []string{formatCount(ct.Count), fmt.Sprintf("of %s (%.1f%%)", formatCount(ct.Max), pct)},
 		})
 	}
 	page.Sections[0].Records = recs
+	if len(meters) > 0 {
+		page.Meters = map[string][]demo.Meter{"offload": meters}
+	}
 	return page
 }
 
-func unimplementedPage(path string) (demo.Page, bool) {
-	titles := map[string]string{
-		"/conntrack":     "Conntrack & NAT",
-		"/vpn/wireguard": "WireGuard",
-		"/qos":           "QoS",
-		"/diagnostics":   "Diagnostics",
+func formatAgeSec(sec int64) string {
+	switch {
+	case sec < 60:
+		return fmt.Sprintf("%ds ago", sec)
+	case sec < 3600:
+		return fmt.Sprintf("%dm ago", sec/60)
+	case sec < 86400:
+		return fmt.Sprintf("%dh ago", sec/3600)
+	default:
+		return fmt.Sprintf("%dd ago", sec/86400)
 	}
-	title, ok := titles[path]
-	if !ok {
+}
+
+func unimplementedPage(path string) (demo.Page, bool) {
+	if path != "/diagnostics" {
 		return demo.Page{}, false
 	}
 	return demo.Page{
 		Path:        path,
-		Title:       title,
-		Description: "Requires CAP_NET_ADMIN vyview-probe helper (planned for Slice #6) for live per-flow conntrack, WireGuard peers, tc qdiscs, and probes.",
-		Source:      "Planned for vyview-probe",
+		Title:       "Diagnostics",
+		Description: "Scheduled connectivity probe history (planned for v0.3).",
+		Source:      "Not yet configured",
 		Sections: []demo.Section{
 			{ID: "overview", Title: "Overview", Columns: []string{"Status"}},
 		},

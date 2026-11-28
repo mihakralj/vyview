@@ -18,6 +18,14 @@ func TestRunVtyshRejectsDisallowedQuery(t *testing.T) {
 	}
 }
 
+func TestRunEthtoolRejectsUnsafeInterface(t *testing.T) {
+	for _, bad := range []string{"", "-v", "eth0;id", "../eth0", "eth0 eth1", "waytoolonginterfacename"} {
+		if _, err := RunEthtoolModule(context.Background(), bad); err == nil {
+			t.Errorf("expected error for unsafe interface %q", bad)
+		}
+	}
+}
+
 func TestRunAllowlistedMissingBinary(t *testing.T) {
 	if _, err := runAllowlisted(context.Background(), "/nonexistent/vyview-missing-bin", nil); err == nil {
 		t.Fatal("expected error for missing binary")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/live"
+	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/storage"
@@ -20,11 +21,24 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address for the HTTP server")
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
-	mode := flag.String("mode", "demo", "data mode: demo (fixtures) or live (local host collectors)")
+	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
 	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
+	probeSock := flag.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
 	flag.Parse()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if *mode == "probe" {
+		log.Printf("vyview-probe read-only UNIX socket: %s", *probeSock)
+		srv := &probe.Server{}
+		if err := srv.ListenAndServe(ctx, *probeSock); err != nil {
+			log.Fatalf("vyview-probe failed: %v", err)
+		}
+		return
+	}
 
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
@@ -36,9 +50,6 @@ func main() {
 			log.Fatal("server must listen on a loopback IP address (pass -allow-lan to bind to a LAN address)")
 		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	var ringStore *ring.Store
 	var ringFile *storage.RingFile
@@ -77,7 +88,11 @@ func main() {
 		sampler.OnSample = hub.Notify
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
-		handler, err = demo.HandlerWithProvider(live.NewProviderWithHub(ringStore, hub))
+		prov := live.NewProviderWithHub(ringStore, hub)
+		if *probeSock != "" && *probeSock != "none" {
+			prov.Probe = probe.NewClient(*probeSock)
+		}
+		handler, err = demo.HandlerWithProvider(prov)
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}

@@ -306,6 +306,7 @@ func TestLiveRoutingClientsServicesFirewallDataplane(t *testing.T) {
 		{"/clients", []string{"192.168.1.165", "Private MAC (LAA)", "eth0"}},
 		{"/topology", []string{"vyos-rt", "Default gateway (192.168.1.1)", "1 neighbors"}},
 		{"/services", []string{"NTP (chrony)", "216.239.35.8", "FRR routing suite"}},
+		{"/conntrack", []string{"vyview-probe"}},
 		{"/firewall", []string{"Rule 10", "target FT", "offload"}},
 		{"/firewall?tab=flowtables", []string{"Flowtable FT", "hardware", "eth3"}},
 		{"/dataplane", []string{"Flowtable FT", "hardware offload", "1,500"}},

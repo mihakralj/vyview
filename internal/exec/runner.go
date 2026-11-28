@@ -22,6 +22,10 @@ var (
 	VtyshPath      = "/usr/bin/vtysh"
 	ChronycPath    = "/usr/bin/chronyc"
 	SystemctlPath  = "/usr/bin/systemctl"
+	NftPath        = "/usr/sbin/nft"
+	TCPath         = "/usr/sbin/tc"
+	WGPath         = "/usr/bin/wg"
+	EthtoolPath    = "/usr/sbin/ethtool"
 )
 
 // RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
@@ -71,6 +75,44 @@ func RunChronyTracking(ctx context.Context) ([]byte, error) {
 // RunSystemctlServices lists systemd service states read-only.
 func RunSystemctlServices(ctx context.Context) ([]byte, error) {
 	return runAllowlisted(ctx, SystemctlPath, []string{"list-units", "--type=service", "--all", "--no-pager", "--no-legend", "--plain"})
+}
+
+// RunNftRulesetJSON executes read-only `nft -j list ruleset` (intended for vyview-probe).
+func RunNftRulesetJSON(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, NftPath, []string{"-j", "list", "ruleset"})
+}
+
+// RunTCQdiscJSON executes read-only `tc -s -j qdisc show` (intended for vyview-probe).
+func RunTCQdiscJSON(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, TCPath, []string{"-s", "-j", "qdisc", "show"})
+}
+
+// RunWGShowDump executes read-only `wg show all dump` (intended for vyview-probe;
+// callers MUST discard private key and PSK columns before returning data).
+func RunWGShowDump(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, WGPath, []string{"show", "all", "dump"})
+}
+
+// RunEthtoolModule executes read-only `ethtool -m <iface>` after strict interface name validation.
+func RunEthtoolModule(ctx context.Context, iface string) ([]byte, error) {
+	if !isSafeIfaceName(iface) {
+		return nil, fmt.Errorf("invalid interface name %q", iface)
+	}
+	return runAllowlisted(ctx, EthtoolPath, []string{"-m", iface})
+}
+
+func isSafeIfaceName(name string) bool {
+	if len(name) == 0 || len(name) > 15 || name[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, error) {
