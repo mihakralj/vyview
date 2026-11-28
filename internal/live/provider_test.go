@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
 )
 
@@ -32,8 +34,9 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 			{Name: "cpu0", User: 50, Idle: 450},
 			{Name: "cpu1", User: 50, Idle: 450},
 		},
-		Thermals:  []system.ThermalSensor{{Name: "tmp431 · SoC", TempC: 54.5, CritC: &crit}},
-		Storage:   []system.BlockWear{{Device: "mmcblk0", Model: "BGND3R", LifeTimeRaw: "0x02 0x03", TypeAPct: "10–20%", TypeBPct: "20–30%", MaxPct: 30, PreEOL: "Normal"}},
+		Thermals:   []system.ThermalSensor{{Name: "tmp431 #1 · remote", TempC: 54.5, CritC: &crit}},
+		PowerRails: []system.PowerSensor{{Name: "USB Power Delivery", Watts: 10.8, Volts: 1.25, Amps: 0.033}},
+		Storage:    []system.BlockWear{{Device: "mmcblk0", Model: "BGND3R", LifeTimeRaw: "0x02 0x03", TypeAPct: "10–20%", TypeBPct: "20–30%", MaxPct: 30, PreEOL: "Normal"}},
 		Conntrack: &system.ConntrackCount{Count: 4200, Max: 262144},
 	}
 	sys1 := sys0
@@ -91,7 +94,7 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	}{
 		{
 			path:   "/",
-			want:   []string{"vyos-mono", "Live", "WAN · pppoe10", "10.99.50.16", "10.99.50.1", "54 °C"},
+			want:   []string{"vyos-mono", "Live", "WAN · pppoe10", "10.99.50.16", "10.99.50.1", "54 °C", "10.8 W"},
 			forbid: []string{"Demo data", "Example gateway", "demo-router"},
 		},
 		{
@@ -106,7 +109,7 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 		},
 		{
 			path:   "/system",
-			want:   []string{"tmp431 · SoC", "54.5 °C", "Per-core CPU utilization"},
+			want:   []string{"tmp431 #1 · remote", "54.5 °C", "USB Power Delivery", "10.80 W", "Per-core CPU utilization"},
 			forbid: []string{"Example core utilization"},
 		},
 		{
@@ -145,5 +148,43 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLiveSSEPatchStream(t *testing.T) {
+	store := ring.NewStore(10)
+	hub := sse.NewHub()
+	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-sse"}, collect.InterfaceSnapshot{
+		Interfaces: []collect.Interface{
+			{Index: 1, Name: "eth0", Kind: "Ethernet", Group: "Physical & L2", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, MTU: 1500, VRF: "default"},
+		},
+	})
+	handler, err := demo.HandlerWithProvider(NewProviderWithHub(store, hub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", "/events?path=/interfaces", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(rec, req)
+		close(done)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	hub.Notify()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	<-done
+
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("expected text/event-stream, got %q", ct)
+	}
+	body := rec.Body.String()
+	if strings.Count(body, "event: patch") < 2 || !strings.Contains(body, "eth0") {
+		t.Fatalf("expected initial + ticked SSE patch events containing eth0, got: %q", body[:min(len(body), 300)])
 	}
 }

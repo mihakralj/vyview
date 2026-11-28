@@ -31,6 +31,12 @@ type MetaProvider interface {
 	Meta(context.Context) ShellMeta
 }
 
+// StreamProvider is optionally implemented by live providers to push real-time
+// Server-Sent Events (/events) whenever a new telemetry tick lands.
+type StreamProvider interface {
+	Subscribe() (<-chan struct{}, func())
+}
+
 type Fixtures struct{}
 
 func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {

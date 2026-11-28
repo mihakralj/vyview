@@ -21,6 +21,7 @@ type Snapshot struct {
 	CPUs          []CPUStat
 	Thermals      []ThermalSensor
 	Fans          []FanSensor
+	PowerRails    []PowerSensor
 	Storage       []BlockWear
 	Conntrack     *ConntrackCount
 }
@@ -82,6 +83,13 @@ type FanSensor struct {
 	RPM  int
 }
 
+type PowerSensor struct {
+	Name  string
+	Watts float64
+	Volts float64
+	Amps  float64
+}
+
 type BlockWear struct {
 	Device      string // e.g. "mmcblk0"
 	Model       string
@@ -97,20 +105,50 @@ type ConntrackCount struct {
 	Max   uint64
 }
 
-// Collect reads a point-in-time snapshot. Individual fields remain nil/empty when
-// their source is missing or malformed, rather than reporting invented values.
-func Collect(root fs.FS) Snapshot {
-	var snapshot Snapshot
+// SlowSnapshot holds static or slowly changing hardware fields (OS metadata,
+// hwmon thermals/fans/power rails, and eMMC wear) so high-frequency samplers
+// can refresh them on a slower cadence (e.g. every 5 s).
+type SlowSnapshot struct {
+	Hostname     string
+	OSPrettyName string
+	Kernel       string
+	CPUModel     string
+	Thermals     []ThermalSensor
+	Fans         []FanSensor
+	PowerRails   []PowerSensor
+	Storage      []BlockWear
+}
+
+// CollectSlow reads hardware sensors, eMMC wear, and OS identity metadata.
+func CollectSlow(root fs.FS) SlowSnapshot {
+	var slow SlowSnapshot
 	if data, err := fs.ReadFile(root, "proc/sys/kernel/hostname"); err == nil {
-		snapshot.Hostname = strings.TrimSpace(string(data))
+		slow.Hostname = strings.TrimSpace(string(data))
 	} else if data, err := fs.ReadFile(root, "etc/hostname"); err == nil {
-		snapshot.Hostname = strings.TrimSpace(string(data))
+		slow.Hostname = strings.TrimSpace(string(data))
 	}
 	if data, err := fs.ReadFile(root, "proc/sys/kernel/osrelease"); err == nil {
-		snapshot.Kernel = strings.TrimSpace(string(data))
+		slow.Kernel = strings.TrimSpace(string(data))
 	}
-	snapshot.OSPrettyName = readOSName(root)
-	snapshot.CPUModel = readCPUModel(root)
+	slow.OSPrettyName = readOSName(root)
+	slow.CPUModel = readCPUModel(root)
+	slow.Thermals, slow.Fans, slow.PowerRails = readHwmonAndThermal(root)
+	slow.Storage = readMMCWear(root)
+	return slow
+}
+
+// CollectFast reads fast-changing /proc metrics and merges them with a cached SlowSnapshot.
+func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
+	snapshot := Snapshot{
+		Hostname:     slow.Hostname,
+		OSPrettyName: slow.OSPrettyName,
+		Kernel:       slow.Kernel,
+		CPUModel:     slow.CPUModel,
+		Thermals:     slow.Thermals,
+		Fans:         slow.Fans,
+		PowerRails:   slow.PowerRails,
+		Storage:      slow.Storage,
+	}
 	if data, err := fs.ReadFile(root, "proc/uptime"); err == nil {
 		fields := strings.Fields(string(data))
 		if len(fields) > 0 {
@@ -159,10 +197,14 @@ func Collect(root fs.FS) Snapshot {
 	if data, err := fs.ReadFile(root, "proc/stat"); err == nil {
 		snapshot.CPUs = parseProcStat(string(data))
 	}
-	snapshot.Thermals, snapshot.Fans = readHwmonAndThermal(root)
-	snapshot.Storage = readMMCWear(root)
 	snapshot.Conntrack = readConntrack(root)
 	return snapshot
+}
+
+// Collect reads a complete point-in-time snapshot. Individual fields remain
+// nil/empty when their source is missing or malformed.
+func Collect(root fs.FS) Snapshot {
+	return CollectFast(root, CollectSlow(root))
 }
 
 func readOSName(root fs.FS) string {
@@ -258,22 +300,41 @@ func parseProcStat(content string) []CPUStat {
 	return stats
 }
 
-func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
+func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSensor) {
 	var thermals []ThermalSensor
 	var fans []FanSensor
+	var powers []PowerSensor
 	seen := map[string]bool{}
 
 	if entries, err := fs.ReadDir(root, "sys/class/hwmon"); err == nil {
+		// Count chip occurrences so duplicate chips (e.g. dual tmp431) get disambiguated.
+		chipCounts := map[string]int{}
+		chipNames := make(map[string]string, len(entries))
 		for _, entry := range entries {
 			dir := path.Join("sys/class/hwmon", entry.Name())
 			chip := strings.TrimSpace(readFileString(root, path.Join(dir, "name")))
 			if chip == "" {
 				chip = entry.Name()
 			}
+			chipNames[entry.Name()] = chip
+			chipCounts[chip]++
+		}
+		chipSeenIdx := map[string]int{}
+
+		for _, entry := range entries {
+			dir := path.Join("sys/class/hwmon", entry.Name())
+			rawChip := chipNames[entry.Name()]
+			chipSeenIdx[rawChip]++
+			ofLabel := readOFLabel(root, dir)
+			displayChip := friendlyChipName(rawChip, ofLabel, chipCounts[rawChip], chipSeenIdx[rawChip])
+
 			files, err := fs.ReadDir(root, dir)
 			if err != nil {
 				continue
 			}
+
+			var hasPower bool
+			var pwrUW int64
 			for _, f := range files {
 				name := f.Name()
 				if strings.HasPrefix(name, "temp") && strings.HasSuffix(name, "_input") {
@@ -282,12 +343,24 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
 					if !ok || raw < -50000 || raw > 200000 {
 						continue
 					}
+					// Skip unconnected secondary remote diode channels (e.g. tmp431 temp2 = 0 mC).
+					if raw == 0 && prefix != "temp1" {
+						continue
+					}
 					label := strings.TrimSpace(readFileString(root, path.Join(dir, prefix+"_label")))
-					sensorName := chip
+					sensorName := displayChip
 					if label != "" {
-						sensorName = chip + " · " + label
+						sensorName = displayChip + " · " + label
+					} else if rawChip == "tmp431" {
+						if prefix == "temp1" {
+							sensorName = displayChip + " · local"
+						} else if prefix == "temp2" {
+							sensorName = displayChip + " · remote"
+						} else {
+							sensorName = displayChip + " · " + prefix
+						}
 					} else if prefix != "temp1" {
-						sensorName = chip + " · " + prefix
+						sensorName = displayChip + " · " + prefix
 					}
 					s := ThermalSensor{Name: sensorName, TempC: float64(raw) / 1000.0}
 					if maxRaw, ok := readInt64(root, path.Join(dir, prefix+"_max")); ok && maxRaw > 0 && maxRaw <= 200000 {
@@ -299,7 +372,7 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
 						s.CritC = &v
 					}
 					thermals = append(thermals, s)
-					seen[strings.ToLower(chip)] = true
+					seen[strings.ToLower(rawChip)] = true
 				}
 				if strings.HasPrefix(name, "fan") && strings.HasSuffix(name, "_input") {
 					prefix := strings.TrimSuffix(name, "_input")
@@ -308,12 +381,31 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
 						continue
 					}
 					label := strings.TrimSpace(readFileString(root, path.Join(dir, prefix+"_label")))
-					fanName := chip + " · " + prefix
+					fanName := displayChip + " · " + prefix
 					if label != "" {
-						fanName = chip + " · " + label
+						fanName = displayChip + " · " + label
 					}
 					fans = append(fans, FanSensor{Name: fanName, RPM: int(rpm)})
 				}
+				if name == "power1_input" {
+					if v, ok := readInt64(root, path.Join(dir, name)); ok && v >= 0 {
+						hasPower = true
+						pwrUW = v
+					}
+				}
+			}
+			if hasPower {
+				ps := PowerSensor{
+					Name:  displayChip,
+					Watts: float64(pwrUW) / 1_000_000.0,
+				}
+				if mv, ok := readInt64(root, path.Join(dir, "in1_input")); ok && mv > 0 {
+					ps.Volts = float64(mv) / 1000.0
+				}
+				if ma, ok := readInt64(root, path.Join(dir, "curr1_input")); ok && ma >= 0 {
+					ps.Amps = float64(ma) / 1000.0
+				}
+				powers = append(powers, ps)
 			}
 		}
 	}
@@ -336,7 +428,7 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
 				if seen[strings.ToLower(zoneType)] {
 					continue
 				}
-				s := ThermalSensor{Name: zoneType, TempC: float64(raw) / 1000.0}
+				s := ThermalSensor{Name: friendlyChipName(zoneType, "", 1, 1), TempC: float64(raw) / 1000.0}
 				thermals = append(thermals, s)
 			}
 		}
@@ -348,7 +440,67 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor) {
 	slices.SortFunc(fans, func(a, b FanSensor) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	return thermals, fans
+	slices.SortFunc(powers, func(a, b PowerSensor) int {
+		// Put input / USB-PD power first, then descending watts.
+		aInput := strings.Contains(strings.ToLower(a.Name), "delivery") || strings.Contains(strings.ToLower(a.Name), "input")
+		bInput := strings.Contains(strings.ToLower(b.Name), "delivery") || strings.Contains(strings.ToLower(b.Name), "input")
+		if aInput != bInput {
+			if aInput {
+				return -1
+			}
+			return 1
+		}
+		if a.Watts > b.Watts {
+			return -1
+		}
+		if a.Watts < b.Watts {
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return thermals, fans, powers
+}
+
+func readOFLabel(root fs.FS, hwmonDir string) string {
+	for _, rel := range []string{"of_node/label", "device/of_node/label"} {
+		raw := strings.TrimSpace(strings.TrimRight(readFileString(root, path.Join(hwmonDir, rel)), "\x00"))
+		if raw != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
+func friendlyChipName(rawChip, ofLabel string, total, ordinal int) string {
+	if ofLabel != "" {
+		return ofLabel
+	}
+	switch rawChip {
+	case "cluster_thermal":
+		return "CPU Cluster"
+	case "ddr_thermal":
+		return "DDR"
+	case "fman_thermal":
+		return "FMan"
+	case "sec_thermal":
+		return "SEC (CAAM)"
+	case "serdes_thermal":
+		return "SerDes"
+	case "emc2305":
+		return "Fan controller"
+	}
+	// MDIO PHY addresses such as "0x0000000001afd000:00" -> "PHY 0"
+	if strings.HasPrefix(rawChip, "0x") {
+		if _, suffix, ok := strings.Cut(rawChip, ":"); ok {
+			if idx, err := strconv.ParseInt(suffix, 16, 32); err == nil {
+				return fmt.Sprintf("Ethernet PHY %d", idx)
+			}
+		}
+	}
+	if total > 1 {
+		return fmt.Sprintf("%s #%d", rawChip, ordinal)
+	}
+	return rawChip
 }
 
 func readMMCWear(root fs.FS) []BlockWear {

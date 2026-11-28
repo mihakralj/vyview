@@ -46,11 +46,12 @@ document.addEventListener('click', async (event) => {
   }
 })
 
-const columnChooser = document.querySelector('[data-columns]')
-if (columnChooser) {
+const columnStorageKey = 'vyview-demo-interface-columns'
+const initColumnChooser = () => {
+  const columnChooser = document.querySelector('[data-columns]')
+  if (!columnChooser) return
   const controls = Array.from(columnChooser.querySelectorAll('[data-column-choice]'))
   const status = columnChooser.querySelector('[data-columns-status]')
-  const key = 'vyview-demo-interface-columns'
   const apply = () => {
     for (const control of controls) {
       document.querySelectorAll(`[data-column="${control.dataset.columnChoice}"]`).forEach((cell) => {
@@ -59,26 +60,27 @@ if (columnChooser) {
     }
   }
   try {
-    const saved = localStorage.getItem(key)
+    const saved = localStorage.getItem(columnStorageKey)
     if (saved !== null) {
       const selected = JSON.parse(saved)
       if (!Array.isArray(selected) || selected.some((item) => typeof item !== 'string')) throw new Error('Invalid column preferences')
       controls.forEach((control) => { control.checked = selected.includes(control.dataset.columnChoice) })
     }
   } catch {
-    status.textContent = 'Could not load saved columns; defaults are shown.'
+    if (status) status.textContent = 'Could not load saved columns; defaults are shown.'
   }
   apply()
   controls.forEach((control) => control.addEventListener('change', () => {
     apply()
     try {
-      localStorage.setItem(key, JSON.stringify(controls.filter((item) => item.checked).map((item) => item.dataset.columnChoice)))
-      status.textContent = 'Column preferences saved in this browser.'
+      localStorage.setItem(columnStorageKey, JSON.stringify(controls.filter((item) => item.checked).map((item) => item.dataset.columnChoice)))
+      if (status) status.textContent = 'Column preferences saved in this browser.'
     } catch {
-      status.textContent = 'Could not save column preferences in this browser.'
+      if (status) status.textContent = 'Could not save column preferences in this browser.'
     }
   }))
 }
+initColumnChooser()
 
 const replay = document.querySelector('[data-replay]')
 if (replay) {
@@ -119,4 +121,67 @@ if (replay) {
     play.disabled = false
     entries.forEach((entry) => { entry.hidden = true })
   })
+}
+
+// Real-time SSE fragment updates in live router mode (strict CSP, zero eval).
+if (document.body.dataset.live === 'true' && typeof EventSource === 'function') {
+  const path = window.location.pathname
+  if (path !== '/settings' && path !== '/search') {
+    const main = document.getElementById('main')
+    const badge = document.querySelector('[data-live-badge]')
+    const params = new URLSearchParams(window.location.search)
+    params.set('path', path)
+    const streamURL = '/events?' + params.toString()
+    let es = null
+
+    const setBadge = (label, ok) => {
+      if (!badge) return
+      badge.innerHTML = `<span aria-hidden="true">●</span> ${label}`
+      badge.classList.toggle('live-badge', ok)
+    }
+
+    const connect = () => {
+      if (es || document.hidden || !main) return
+      es = new EventSource(streamURL)
+      es.addEventListener('open', () => setBadge('Live', true))
+      es.addEventListener('error', () => setBadge('Reconnecting…', false))
+      es.addEventListener('patch', (event) => {
+        const active = document.activeElement
+        if (active && main.contains(active) && active.matches('input, select, textarea')) {
+          return
+        }
+        let payload
+        try {
+          payload = JSON.parse(event.data)
+        } catch {
+          return
+        }
+        if (!payload || typeof payload.html !== 'string') return
+        const openDetails = Array.from(main.querySelectorAll('details')).map((el) => el.open)
+        const tableWrap = main.querySelector('.table-wrap')
+        const scrollLeft = tableWrap ? tableWrap.scrollLeft : 0
+        main.innerHTML = payload.html
+        const nextDetails = main.querySelectorAll('details')
+        openDetails.forEach((isOpen, idx) => {
+          if (isOpen && nextDetails[idx]) nextDetails[idx].open = true
+        })
+        const nextTableWrap = main.querySelector('.table-wrap')
+        if (nextTableWrap && scrollLeft > 0) nextTableWrap.scrollLeft = scrollLeft
+        initColumnChooser()
+      })
+    }
+
+    const disconnect = () => {
+      if (!es) return
+      es.close()
+      es = null
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) disconnect()
+      else connect()
+    })
+    window.addEventListener('pagehide', disconnect)
+    connect()
+  }
 }

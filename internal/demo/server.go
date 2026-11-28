@@ -2,16 +2,20 @@ package demo
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 //go:embed templates/*.html assets/*
@@ -39,17 +43,25 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 	}
 	hash := sha256.Sum256(themeScript.Bytes())
 	csp := "default-src 'none'; script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) +
-		"'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-	render := func(w http.ResponseWriter, name string, data any) {
+		"'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+	renderBytes := func(name string, data any) ([]byte, error) {
 		var body bytes.Buffer
 		if err := tmpl.ExecuteTemplate(&body, name, data); err != nil {
+			return nil, err
+		}
+		return body.Bytes(), nil
+	}
+	render := func(w http.ResponseWriter, name string, data any) {
+		body, err := renderBytes(name, data)
+		if err != nil {
 			log.Printf("render %s: %v", name, err)
-			http.Error(w, "Unable to render demo view", http.StatusInternalServerError)
+			http.Error(w, "Unable to render view", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = body.WriteTo(w)
+		_, _ = w.Write(body)
 	}
 	providerError := func(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, ErrNotFound) {
@@ -59,40 +71,34 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		log.Printf("read snapshot for %s: %v", r.URL.Path, err)
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
-	mux := http.NewServeMux()
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assets))))
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
+
+	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
 		rangeID := q.Get("range")
 		if rangeID == "" {
 			rangeID = "24h"
 		}
 		if rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" {
-			http.Error(w, "unknown range", http.StatusBadRequest)
-			return
+			return "", nil, "unknown range", nil
 		}
 		scenario := q.Get("scenario")
 		if scenario == "" {
 			scenario = "warning"
 		}
 		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
-			http.Error(w, "unknown demo scenario", http.StatusBadRequest)
-			return
+			return "", nil, "unknown demo scenario", nil
 		}
 		theme := q.Get("scoutTheme")
 		if theme != "" && theme != "dark" && theme != "light" && theme != "system" {
-			http.Error(w, "unknown theme", http.StatusBadRequest)
-			return
+			return "", nil, "unknown theme", nil
 		}
 		var meta ShellMeta
 		if mp, ok := provider.(MetaProvider); ok {
-			meta = mp.Meta(r.Context())
+			meta = mp.Meta(ctx)
 		}
-		if r.URL.Path == "/" {
-			data, err := provider.Overview(r.Context(), rangeID, scenario)
+		if reqPath == "/" {
+			data, err := provider.Overview(ctx, rangeID, scenario)
 			if err != nil {
-				providerError(w, r, err)
-				return
+				return "", nil, "", err
 			}
 			if data.WANName == "" {
 				data.WANName = "eth0"
@@ -119,10 +125,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			for _, link := range data.Links {
 				view.EvidenceLinks[link.Name] = viewURL("/interfaces/"+url.PathEscape(link.Name), scenario, rangeID, "scoutTheme", theme)
 			}
-			render(w, "overview.html", view)
-			return
+			return "overview.html", view, "", nil
 		}
-		if r.URL.Path == "/search" {
+		if reqPath == "/search" {
 			query := strings.TrimSpace(q.Get("q"))
 			search := SearchView{Shell: shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), Query: query}
 			for _, destination := range destinations {
@@ -132,13 +137,12 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				if destination.Path == "/" || query == "" {
 					continue
 				}
-				page, err := provider.Page(r.Context(), destination.Path, rangeID, scenario)
+				page, err := provider.Page(ctx, destination.Path, rangeID, scenario)
 				if errors.Is(err, ErrNotFound) {
 					continue
 				}
 				if err != nil {
-					providerError(w, r, err)
-					return
+					return "", nil, "", err
 				}
 				for _, section := range page.Sections {
 					for _, record := range section.Records {
@@ -149,32 +153,147 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 					}
 				}
 			}
-			render(w, "search.html", search)
-			return
+			return "search.html", search, "", nil
 		}
-		page, err := provider.Page(r.Context(), r.URL.Path, rangeID, scenario)
+		page, err := provider.Page(ctx, reqPath, rangeID, scenario)
 		if err != nil {
-			providerError(w, r, err)
-			return
+			return "", nil, "", err
 		}
-		page.Path = r.URL.Path
+		page.Path = reqPath
 		if sort := q.Get("sort"); sort != "" && sort != "name" && sort != "status" {
-			http.Error(w, "unknown sort", http.StatusBadRequest)
-			return
+			return "", nil, "unknown sort", nil
 		}
 		data, err := pageView(page, shellWithMeta(page.Path, page.Title, scenario, rangeID, theme, meta), q)
 		if err != nil {
+			return "", nil, "", err
+		}
+		return "page.html", data, "", nil
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assets))))
+
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		streamer, ok := provider.(StreamProvider)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		targetPath := q.Get("path")
+		if targetPath == "" {
+			targetPath = "/"
+		}
+		if !strings.HasPrefix(targetPath, "/") || strings.Contains(targetPath, "..") ||
+			targetPath == "/events" || strings.HasPrefix(targetPath, "/assets/") || targetPath == "/settings" || targetPath == "/search" {
+			http.Error(w, "invalid event stream path", http.StatusBadRequest)
+			return
+		}
+
+		// Validate initial render before switching to SSE headers.
+		tmplName, viewData, badReq, err := buildView(r.Context(), targetPath, q)
+		if badReq != "" {
+			http.Error(w, badReq, http.StatusBadRequest)
+			return
+		}
+		if err != nil {
 			providerError(w, r, err)
 			return
 		}
-		render(w, "page.html", data)
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Accel-Buffering", "no")
+		rc := http.NewResponseController(w)
+
+		sendPatch := func(name string, data any) error {
+			full, err := renderBytes(name, data)
+			if err != nil {
+				return err
+			}
+			frag := extractMainInnerHTML(full)
+			if len(frag) == 0 {
+				return nil
+			}
+			payload, err := json.Marshal(struct {
+				HTML string `json:"html"`
+			}{HTML: string(frag)})
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", payload); err != nil {
+				return err
+			}
+			return rc.Flush()
+		}
+
+		if err := sendPatch(tmplName, viewData); err != nil {
+			return
+		}
+
+		ticks, unsub := streamer.Subscribe()
+		defer unsub()
+		keepalive := time.NewTicker(15 * time.Second)
+		defer keepalive.Stop()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-keepalive.C:
+				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+					return
+				}
+				_ = rc.Flush()
+			case <-ticks:
+				name, data, bad, err := buildView(r.Context(), targetPath, q)
+				if bad != "" || err != nil {
+					continue
+				}
+				if err := sendPatch(name, data); err != nil {
+					return
+				}
+			}
+		}
 	})
+
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		tmplName, viewData, badReq, err := buildView(r.Context(), r.URL.Path, r.URL.Query())
+		if badReq != "" {
+			http.Error(w, badReq, http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			providerError(w, r, err)
+			return
+		}
+		render(w, tmplName, viewData)
+	})
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", csp)
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		mux.ServeHTTP(w, r)
 	}), nil
+}
+
+var (
+	mainOpenTag  = []byte(`<main id="main" class="content">`)
+	mainCloseTag = []byte(`</main>`)
+)
+
+func extractMainInnerHTML(doc []byte) []byte {
+	start := bytes.Index(doc, mainOpenTag)
+	if start < 0 {
+		return nil
+	}
+	rest := doc[start+len(mainOpenTag):]
+	end := bytes.Index(rest, mainCloseTag)
+	if end < 0 {
+		return nil
+	}
+	return rest[:end]
 }
 
 type SearchHit struct{ Title, Context, Href string }

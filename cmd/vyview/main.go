@@ -13,6 +13,7 @@ import (
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/live"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/sse"
 )
 
 func main() {
@@ -46,14 +47,16 @@ func main() {
 		log.Printf("Demo data only: http://%s", *addr)
 	case "live":
 		store := ring.NewStore(3600)
+		hub := sse.NewHub()
 		sampler := ring.NewHostSampler(store, *interval)
+		sampler.OnSample = hub.Notify
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
-		handler, err = demo.HandlerWithProvider(live.NewProvider(store))
+		handler, err = demo.HandlerWithProvider(live.NewProviderWithHub(store, hub))
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}
-		log.Printf("Live read-only telemetry (%s interval): http://%s", *interval, *addr)
+		log.Printf("Live read-only telemetry (%s interval, SSE enabled): http://%s", *interval, *addr)
 	default:
 		log.Fatalf("unknown -mode %q (expected demo or live)", *mode)
 	}

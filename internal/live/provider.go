@@ -9,17 +9,31 @@ import (
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
 )
 
 // Provider adapts live router telemetry from a ring.Store into the read-only
-// demo.Provider and demo.MetaProvider contracts.
+// demo.Provider, demo.MetaProvider, and demo.StreamProvider contracts.
 type Provider struct {
 	store *ring.Store
+	hub   *sse.Hub
 }
 
 func NewProvider(store *ring.Store) *Provider {
 	return &Provider{store: store}
+}
+
+func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
+	return &Provider{store: store, hub: hub}
+}
+
+func (p *Provider) Subscribe() (<-chan struct{}, func()) {
+	if p.hub == nil {
+		ch := make(chan struct{})
+		return ch, func() {}
+	}
+	return p.hub.Subscribe()
 }
 
 func (p *Provider) Meta(_ context.Context) demo.ShellMeta {
@@ -614,6 +628,21 @@ func (p *Provider) systemPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 		})
 	}
 
+	// Power rails (e.g. INA234 USB-PD & board PSUs on Mono Gateway)
+	for i, rail := range snap.System.PowerRails {
+		det := "Board power rail (hwmon)"
+		if rail.Volts > 0 {
+			det = fmt.Sprintf("%.2f V · %.0f mA", rail.Volts, rail.Amps*1000)
+		}
+		resRecords = append(resRecords, demo.Record{
+			ID:     fmt.Sprintf("power-%d", i),
+			Name:   "Power · " + rail.Name,
+			Status: "Healthy",
+			Detail: det,
+			Values: []string{fmt.Sprintf("%.2f W", rail.Watts), det},
+		})
+	}
+
 	// Conntrack
 	if ct := snap.System.Conntrack; ct != nil {
 		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
@@ -878,6 +907,15 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 		Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
 		Detail: "links up", Status: "ok",
 	})
+
+	// Power (if board exposes hwmon power rail such as INA234 USB-PD)
+	if len(snap.System.PowerRails) > 0 {
+		rail := snap.System.PowerRails[0]
+		kpis = append(kpis, demo.KPI{
+			Name: "Power", Value: fmt.Sprintf("%.1f W", rail.Watts),
+			Detail: rail.Name, Status: "ok",
+		})
+	}
 
 	// Uptime
 	if snap.System.UptimeSeconds != nil {

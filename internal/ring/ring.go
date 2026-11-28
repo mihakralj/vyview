@@ -381,18 +381,29 @@ type Sampler struct {
 	Interval   time.Duration
 	CollectSys func() system.Snapshot
 	CollectNet func() (collect.InterfaceSnapshot, error)
+	OnSample   func()
 }
 
 // NewHostSampler returns a Sampler bound to the live local host (/proc, /sys, Netlink).
+// Slowly changing hardware sensors (hwmon/thermal/power/mmcblk) refresh every 5 s while
+// fast counters (/proc/stat, meminfo, netlink stats64) refresh every tick.
 func NewHostSampler(store *Store, interval time.Duration) *Sampler {
 	if interval <= 0 {
 		interval = time.Second
 	}
+	root := os.DirFS("/")
+	var cachedSlow system.SlowSnapshot
+	var lastSlow time.Time
 	return &Sampler{
 		Store:    store,
 		Interval: interval,
 		CollectSys: func() system.Snapshot {
-			return system.Collect(os.DirFS("/"))
+			now := time.Now()
+			if lastSlow.IsZero() || now.Sub(lastSlow) >= 5*time.Second {
+				cachedSlow = system.CollectSlow(root)
+				lastSlow = now
+			}
+			return system.CollectFast(root, cachedSlow)
 		},
 		CollectNet: collect.CollectInterfaces,
 	}
@@ -406,6 +417,9 @@ func (sm *Sampler) SampleOnce() {
 		netSnap = collect.InterfaceSnapshot{}
 	}
 	sm.Store.Record(time.Now(), sys, netSnap)
+	if sm.OnSample != nil {
+		sm.OnSample()
+	}
 }
 
 // Run performs an initial sample and then ticks at Interval until ctx is canceled.
