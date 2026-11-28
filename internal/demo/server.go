@@ -84,13 +84,26 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			http.Error(w, "unknown theme", http.StatusBadRequest)
 			return
 		}
+		var meta ShellMeta
+		if mp, ok := provider.(MetaProvider); ok {
+			meta = mp.Meta(r.Context())
+		}
 		if r.URL.Path == "/" {
 			data, err := provider.Overview(r.Context(), rangeID, scenario)
 			if err != nil {
 				providerError(w, r, err)
 				return
 			}
-			view := OverviewView{Overview: data, Shell: shell("/", "Overview", scenario, rangeID, theme), EvidenceLinks: make(map[string]string)}
+			if data.WANName == "" {
+				data.WANName = "eth0"
+			}
+			if data.ChartUnit == "" {
+				data.ChartUnit = "Mb/s"
+			}
+			if data.AxisLabels[0] == "" {
+				data.AxisLabels = [5]string{"1,000", "750", "500", "250", "0"}
+			}
+			view := OverviewView{Overview: data, Shell: shellWithMeta("/", "Overview", scenario, rangeID, theme, meta), EvidenceLinks: make(map[string]string)}
 			view.Ranges = append([]RangeOption(nil), data.Ranges...)
 			for i := range data.Ranges {
 				view.Ranges[i].Href = viewURL("/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
@@ -98,6 +111,11 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/logs", "/interfaces/eth0"} {
 				view.EvidenceLinks[target] = viewURL(target, scenario, rangeID, "scoutTheme", theme)
 			}
+			wanHref := "/interfaces"
+			if data.WANName != "" && data.WANName != "—" {
+				wanHref = "/interfaces/" + url.PathEscape(data.WANName)
+			}
+			view.EvidenceLinks["wan"] = viewURL(wanHref, scenario, rangeID, "scoutTheme", theme)
 			for _, link := range data.Links {
 				view.EvidenceLinks[link.Name] = viewURL("/interfaces/"+url.PathEscape(link.Name), scenario, rangeID, "scoutTheme", theme)
 			}
@@ -106,7 +124,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		}
 		if r.URL.Path == "/search" {
 			query := strings.TrimSpace(q.Get("q"))
-			search := SearchView{Shell: shell("/search", "Search & page index", scenario, rangeID, theme), Query: query}
+			search := SearchView{Shell: shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), Query: query}
 			for _, destination := range destinations {
 				if matches(query, destination.Title, destination.Path) {
 					search.Results = append(search.Results, SearchHit{destination.Title, "", viewURL(destination.Path, scenario, rangeID, "scoutTheme", theme)})
@@ -144,7 +162,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			http.Error(w, "unknown sort", http.StatusBadRequest)
 			return
 		}
-		data, err := pageView(page, shell(page.Path, page.Title, scenario, rangeID, theme), q)
+		data, err := pageView(page, shellWithMeta(page.Path, page.Title, scenario, rangeID, theme, meta), q)
 		if err != nil {
 			providerError(w, r, err)
 			return

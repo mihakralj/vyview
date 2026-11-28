@@ -18,6 +18,19 @@ type Provider interface {
 	Page(context.Context, string, string, string) (Page, error)
 }
 
+// ShellMeta allows a Provider (such as the live on-box adapter) to supply real router
+// identity and live mode chrome labels without breaking the default demo Fixtures.
+type ShellMeta struct {
+	Live     bool
+	Hostname string
+	Footer   string
+}
+
+// MetaProvider is optionally implemented by live providers to customize shell chrome.
+type MetaProvider interface {
+	Meta(context.Context) ShellMeta
+}
+
 type Fixtures struct{}
 
 func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {
@@ -138,12 +151,35 @@ type CategoryItem struct {
 
 type Shell struct {
 	Scenario, RangeID, Theme, Heading string
+	Live                              bool
+	Hostname, Footer                  string
 	Nav, Mobile                       []NavItem
 	SearchURL, Home                   string
 }
 
 func shell(path, heading, scenario, rangeID, theme string) Shell {
+	return shellWithMeta(path, heading, scenario, rangeID, theme, ShellMeta{})
+}
+
+func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMeta) Shell {
+	host := meta.Hostname
+	if host == "" {
+		if meta.Live {
+			host = "vyos"
+		} else {
+			host = "demo-router"
+		}
+	}
+	footer := meta.Footer
+	if footer == "" {
+		if meta.Live {
+			footer = "vyview · Read-only live router telemetry"
+		} else {
+			footer = "Demonstration only · No router is connected · All data is simulated"
+		}
+	}
 	s := Shell{Scenario: scenario, RangeID: rangeID, Theme: theme, Heading: heading,
+		Live: meta.Live, Hostname: host, Footer: footer,
 		SearchURL: viewURL("/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURL("/", scenario, rangeID, "scoutTheme", theme)}
 	for _, dest := range destinations {
@@ -488,9 +524,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			v.Options = append(v.Options, NavItem{Title: option.label,
 				Href: viewURL(page.Path, scenario, rangeID, "scoutTheme", option.value), Current: theme == option.value || (theme == "" && option.value == "dark")})
 		}
-		for _, candidate := range []string{"normal", "warning", "unavailable"} {
-			v.Options = append(v.Options, NavItem{Title: candidate + " scenario",
-				Href: viewURL(page.Path, candidate, rangeID, "scoutTheme", theme), Current: scenario == candidate})
+		if !shared.Live {
+			for _, candidate := range []string{"normal", "warning", "unavailable"} {
+				v.Options = append(v.Options, NavItem{Title: candidate + " scenario",
+					Href: viewURL(page.Path, candidate, rangeID, "scoutTheme", theme), Current: scenario == candidate})
+			}
 		}
 	}
 	if series := page.Series[v.TabID]; series != nil && series.Max > 0 && len(series.Points) > 1 {

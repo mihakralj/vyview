@@ -36,6 +36,7 @@ type Event struct {
 type Overview struct {
 	Scenario, RangeID, RangeLabel string
 	Alert                         string
+	WANName                       string
 	WANState, WANAddress          string
 	WANPrefix, WANGateway         string
 	WANLatency, WANLoss, WANLease string
@@ -47,6 +48,9 @@ type Overview struct {
 	Ranges                        []RangeOption
 	RXPath, TXPath                string
 	PeakRX, PeakTX                int
+	ChartUnit                     string
+	ChartMax                      int
+	AxisLabels                    [5]string
 }
 
 type RangeOption struct {
@@ -86,8 +90,9 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 	}
 	o := Overview{
 		Scenario: scenario, RangeID: rangeID, RangeLabel: selected.Label, Points: selected.Points, Ranges: options,
-		WANState: "Up", WANAddress: "203.0.113.42", WANPrefix: "2001:db8:4f2a::/56", WANGateway: "203.0.113.1",
+		WANName: "eth0", WANState: "Up", WANAddress: "203.0.113.42", WANPrefix: "2001:db8:4f2a::/56", WANGateway: "203.0.113.1",
 		WANLatency: "8.4 ms", WANLoss: "0.0%", WANLease: "21 h",
+		ChartUnit: "Mb/s", ChartMax: 1000, AxisLabels: [5]string{"1,000", "750", "500", "250", "0"},
 		Links: []Link{
 			{"eth0", "WAN", "Up", "10G", "420 Mb/s", "72 Mb/s"},
 			{"br0", "LAN", "Up", "—", "58 Mb/s", "690 Mb/s"},
@@ -144,6 +149,17 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 }
 
 func chartPath(points []Point, rx bool) string {
+	return ChartPathWithMax(points, rx, 1000)
+}
+
+// ChartPathWithMax builds an SVG polyline path scaled to ceiling inside the overview chart viewBox.
+func ChartPathWithMax(points []Point, rx bool, ceiling int) string {
+	if len(points) < 2 {
+		return ""
+	}
+	if ceiling <= 0 {
+		ceiling = 1
+	}
 	values := make([]int, len(points))
 	for i, point := range points {
 		values[i] = point.TX
@@ -151,7 +167,7 @@ func chartPath(points []Point, rx bool) string {
 			values[i] = point.RX
 		}
 	}
-	return pathForValues(values, 1000)
+	return pathForValues(values, ceiling)
 }
 
 func pathForValues(values []int, ceiling int) string {

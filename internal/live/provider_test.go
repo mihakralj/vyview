@@ -1,0 +1,149 @@
+package live
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/system"
+)
+
+func TestLiveProviderHTTPViews(t *testing.T) {
+	store := ring.NewStore(60)
+	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	uptime := 90061.0
+	crit := 95.0
+
+	sys0 := system.Snapshot{
+		Hostname:     "vyos-mono",
+		OSPrettyName: "VyOS 1.5-rolling",
+		Kernel:       "6.18.2-vyos",
+		CPUModel:     "Mono Gateway LS1046A",
+		UptimeSeconds: &uptime,
+		Load:         &[3]float64{0.25, 0.20, 0.15},
+		Memory:       &system.Memory{TotalBytes: 8 << 30, AvailableBytes: 6 << 30},
+		CPUs: []system.CPUStat{
+			{Name: "cpu", User: 100, Idle: 900},
+			{Name: "cpu0", User: 50, Idle: 450},
+			{Name: "cpu1", User: 50, Idle: 450},
+		},
+		Thermals:  []system.ThermalSensor{{Name: "tmp431 · SoC", TempC: 54.5, CritC: &crit}},
+		Storage:   []system.BlockWear{{Device: "mmcblk0", Model: "BGND3R", LifeTimeRaw: "0x02 0x03", TypeAPct: "10–20%", TypeBPct: "20–30%", MaxPct: 30, PreEOL: "Normal"}},
+		Conntrack: &system.ConntrackCount{Count: 4200, Max: 262144},
+	}
+	sys1 := sys0
+	sys1.CPUs = []system.CPUStat{
+		{Name: "cpu", User: 120, Idle: 980},
+		{Name: "cpu0", User: 65, Idle: 485},
+		{Name: "cpu1", User: 55, Idle: 495},
+	}
+
+	makeNet := func(rxB, txB, rxErr uint64) collect.InterfaceSnapshot {
+		return collect.InterfaceSnapshot{
+			DefaultRoute: &collect.DefaultRoute{Family: 4, Gateway: "10.99.50.1", IfIndex: 25, IfName: "pppoe10"},
+			Interfaces: []collect.Interface{
+				{
+					Index: 3, Name: "eth0", Kind: "Ethernet", Group: "Physical & L2",
+					Description: "MGMT", AltName: "end1", AdminUp: true, LinkUp: true, State: "Up", SL: "u/u",
+					MTU: 1500, MAC: "e8:f6:d7:00:16:00", SpeedMbps: 1000, Duplex: "full", VRF: "default",
+					Addresses: []collect.Address{{CIDR: "192.168.1.185/16", Scope: "IPv4", Meta: "DHCP · 22h"}},
+					HasStats:  true, Counters: collect.Counters{RxBytes: rxB / 10, TxBytes: txB / 10},
+				},
+				{
+					Index: 5, Name: "eth3", Kind: "Ethernet", Group: "Physical & L2",
+					Description: "SFP+ left", AdminUp: true, LinkUp: true, State: "Up", SL: "u/u",
+					MTU: 1500, MAC: "e8:f6:d7:00:16:02", SpeedMbps: 10000, Duplex: "full", VRF: "default",
+					HasStats: true, Counters: collect.Counters{RxBytes: rxB, TxBytes: txB, RxErrors: rxErr},
+				},
+				{
+					Index: 25, Name: "pppoe10", Kind: "PPPoE", Group: "Physical & L2",
+					Parent: "eth3", Depth: 1, AdminUp: true, LinkUp: true, State: "Up", SL: "u/u",
+					MTU: 1492, MAC: "n/a", VRF: "default",
+					Addresses: []collect.Address{{CIDR: "10.99.50.16", Scope: "IPv4", Peer: "10.99.50.1/32"}},
+					HasStats:  true, Counters: collect.Counters{RxBytes: rxB, TxBytes: txB},
+				},
+				{
+					Index: 7, Name: "pim6reg", Kind: "Kernel", Group: "Loopback & Control", KernelInternal: true,
+					AdminUp: true, LinkUp: true, State: "Up", SL: "u/u", MTU: 1452, VRF: "default",
+				},
+			},
+		}
+	}
+
+	store.Record(t0, sys0, makeNet(1_000_000, 500_000, 0))
+	store.Record(t0.Add(time.Second), sys1, makeNet(13_500_000, 3_000_000, 2))
+	store.Record(t0.Add(2*time.Second), sys1, makeNet(26_000_000, 5_500_000, 2))
+
+	handler, err := demo.HandlerWithProvider(NewProvider(store))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		path        string
+		want        []string
+		forbid      []string
+	}{
+		{
+			path:   "/",
+			want:   []string{"vyos-mono", "Live", "WAN · pppoe10", "10.99.50.16", "10.99.50.1", "54 °C"},
+			forbid: []string{"Demo data", "Example gateway", "demo-router"},
+		},
+		{
+			path:   "/interfaces",
+			want:   []string{"eth0", "192.168.1.185/16", "DHCP · 22h", "pppoe10", "10.99.50.1/32", "2 rx err"},
+			forbid: []string{"pim6reg", "Demo data"},
+		},
+		{
+			path:   "/interfaces/eth3",
+			want:   []string{"eth3", "10G full · SFP&#43;", "rx_bytes"},
+			forbid: []string{"Fixture ·"},
+		},
+		{
+			path:   "/system",
+			want:   []string{"tmp431 · SoC", "54.5 °C", "Per-core CPU utilization"},
+			forbid: []string{"Example core utilization"},
+		},
+		{
+			path:   "/system?tab=storage",
+			want:   []string{"mmcblk0", "20–30%", "VyOS 1.5-rolling"},
+			forbid: []string{"Example EXT_CSD"},
+		},
+		{
+			path:   "/health",
+			want:   []string{"Interface faults · eth3", "2 rx err"},
+			forbid: []string{"phone peer"},
+		},
+		{
+			path:   "/firewall",
+			want:   []string{"Live collector not yet wired"},
+			forbid: []string{"WAN-IN"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", tc.path, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("GET %s: missing expected substring %q", tc.path, w)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(body, f) {
+					t.Errorf("GET %s: found forbidden demo/internal substring %q", tc.path, f)
+				}
+			}
+		})
+	}
+}

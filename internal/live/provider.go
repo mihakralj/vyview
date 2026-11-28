@@ -1,0 +1,1167 @@
+package live
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/system"
+)
+
+// Provider adapts live router telemetry from a ring.Store into the read-only
+// demo.Provider and demo.MetaProvider contracts.
+type Provider struct {
+	store *ring.Store
+}
+
+func NewProvider(store *ring.Store) *Provider {
+	return &Provider{store: store}
+}
+
+func (p *Provider) Meta(_ context.Context) demo.ShellMeta {
+	host := "vyos"
+	if snap, ok := p.store.Latest(); ok && snap.System.Hostname != "" {
+		host = snap.System.Hostname
+	}
+	return demo.ShellMeta{
+		Live:     true,
+		Hostname: host,
+		Footer:   fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+	}
+}
+
+func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.Overview, error) {
+	ranges := []demo.RangeOption{
+		{ID: "1h", Label: "Last hour", Selected: rangeID == "1h"},
+		{ID: "6h", Label: "Last 6 hours", Selected: rangeID == "6h"},
+		{ID: "24h", Label: "Last 24 hours", Selected: rangeID == "24h"},
+		{ID: "7d", Label: "Last 7 days", Selected: rangeID == "7d"},
+	}
+	rangeLabel := "Live window"
+	for _, r := range ranges {
+		if r.Selected {
+			rangeLabel = r.Label + " (in-RAM live buffer)"
+			break
+		}
+	}
+
+	snap, ok := p.store.Latest()
+	if !ok {
+		return demo.Overview{
+			Scenario:   scenario,
+			RangeID:    rangeID,
+			RangeLabel: rangeLabel,
+			Ranges:     ranges,
+			WANName:    "—",
+			WANState:   "Unknown",
+			WANAddress: "Collecting initial sample…",
+		}, nil
+	}
+
+	// Pick WAN interface from default route or fallback to first Up non-loopback interface.
+	wan := pickWAN(snap.Interfaces)
+	o := demo.Overview{
+		Scenario:   scenario,
+		RangeID:    rangeID,
+		RangeLabel: rangeLabel,
+		Ranges:     ranges,
+		WANName:    "—",
+		WANState:   "Unknown",
+		WANAddress: "No default route",
+	}
+	if wan != nil {
+		o.WANName = wan.Name
+		o.WANState = wan.State
+		if addr := firstAddrOfScope(wan.Addresses, "IPv4"); addr != nil {
+			o.WANAddress = addr.CIDR
+			if addr.Meta != "" {
+				o.WANLease = strings.TrimPrefix(addr.Meta, "DHCP · ")
+			}
+			if addr.Peer != "" && o.WANGateway == "" {
+				o.WANGateway = strings.Split(addr.Peer, "/")[0]
+			}
+		} else if len(wan.Addresses) > 0 {
+			o.WANAddress = wan.Addresses[0].CIDR
+		} else {
+			o.WANAddress = "Unassigned"
+		}
+		if v6 := firstAddrOfScope(wan.Addresses, "IPv6 GUA"); v6 != nil {
+			o.WANPrefix = v6.CIDR
+		} else if v6u := firstAddrOfScope(wan.Addresses, "IPv6 ULA"); v6u != nil {
+			o.WANPrefix = v6u.CIDR
+		}
+		if snap.Interfaces.DefaultRoute != nil && snap.Interfaces.DefaultRoute.Gateway != "" {
+			o.WANGateway = snap.Interfaces.DefaultRoute.Gateway
+		}
+
+		// Build live WAN throughput chart from ring store.
+		rawPts := p.store.InterfaceSeries(wan.Name, 12)
+		if len(rawPts) >= 2 {
+			maxBps := 0.0
+			for _, pt := range rawPts {
+				maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
+			}
+			useKbps := maxBps < 1_000_000
+			scale := 1_000_000.0
+			o.ChartUnit = "Mb/s"
+			if useKbps {
+				scale = 1_000.0
+				o.ChartUnit = "kb/s"
+			}
+			pts := make([]demo.Point, len(rawPts))
+			peak := 0
+			for i, pt := range rawPts {
+				rxV := int(math.Round(pt.RxBps / scale))
+				txV := int(math.Round(pt.TxBps / scale))
+				pts[i] = demo.Point{Label: pt.Label, RX: rxV, TX: txV}
+				o.PeakRX = max(o.PeakRX, rxV)
+				o.PeakTX = max(o.PeakTX, txV)
+				peak = max(peak, rxV, txV)
+			}
+			ceil := niceCeiling(peak)
+			o.Points = pts
+			o.ChartMax = ceil
+			o.AxisLabels = axisLabels(ceil)
+			o.RXPath = demo.ChartPathWithMax(pts, true, ceil)
+			o.TXPath = demo.ChartPathWithMax(pts, false, ceil)
+		}
+	}
+
+	// Top links summary (non-kernel, non-loopback, up to 6 links).
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal || iface.Kind == "Loopback" {
+			continue
+		}
+		if len(o.Links) >= 6 {
+			break
+		}
+		rxStr, txStr := "—", "—"
+		if r, ok := snap.Rates[iface.Name]; ok && r.HasRate && iface.LinkUp {
+			rxStr = formatRate(r.RxBps)
+			txStr = formatRate(r.TxBps)
+		}
+		desc := iface.Description
+		if desc == "" {
+			desc = iface.Kind
+		}
+		o.Links = append(o.Links, demo.Link{
+			Name:        iface.Name,
+			Description: desc,
+			State:       iface.State,
+			Speed:       formatSpeedShort(iface.SpeedMbps),
+			RX:          rxStr,
+			TX:          txStr,
+		})
+	}
+
+	// Real KPI cards.
+	o.KPIs = buildOverviewKPIs(snap)
+	if alerts := activeAlerts(snap); len(alerts) > 0 {
+		o.Alert = fmt.Sprintf("%d active health notice(s): %s", len(alerts), alerts[0].Detail)
+	}
+	return o, nil
+}
+
+func (p *Provider) Page(_ context.Context, path, rangeID, _ string) (demo.Page, error) {
+	snap, hasSnap := p.store.Latest()
+
+	switch {
+	case path == "/interfaces":
+		return p.interfacesPage(snap, hasSnap), nil
+	case strings.HasPrefix(path, "/interfaces/"):
+		name := strings.TrimPrefix(path, "/interfaces/")
+		return p.interfaceDetailPage(name, snap, hasSnap)
+	case path == "/system":
+		return p.systemPage(snap, hasSnap), nil
+	case path == "/health":
+		return p.healthPage(snap, hasSnap), nil
+	case path == "/settings":
+		return demo.Page{
+			Path:        "/settings",
+			Title:       "Settings",
+			Description: "Appearance preferences for this browser view.",
+			Source:      "Local preferences",
+			Sections:    []demo.Section{{ID: "display", Title: "Display"}},
+		}, nil
+	default:
+		if page, ok := unimplementedPage(path); ok {
+			return page, nil
+		}
+		return demo.Page{}, demo.ErrNotFound
+	}
+}
+
+func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/interfaces",
+		Title:       "Interfaces",
+		Description: "Live kernel link inventory, addresses, and throughput.",
+		Source:      "Linux Netlink & /sys/class/net",
+		Sections: []demo.Section{
+			{
+				ID:      "links",
+				Title:   "All interfaces",
+				Columns: []string{"Addresses", "VRF", "Link", "Throughput (1h)"},
+			},
+		},
+	}
+	if !hasSnap {
+		return page
+	}
+
+	// Build children map for PhysicalPort strip.
+	childrenOf := map[string][]string{}
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal || iface.Parent == "" {
+			continue
+		}
+		// Walk to root physical port.
+		root := iface.Parent
+		for _, cand := range snap.Interfaces.Interfaces {
+			if cand.Name == root && cand.Parent != "" {
+				root = cand.Parent
+				break
+			}
+		}
+		childrenOf[root] = append(childrenOf[root], iface.Name)
+	}
+
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal {
+			continue
+		}
+		if iface.Depth == 0 && iface.Kind == "Ethernet" {
+			conn := "RJ45"
+			if iface.SpeedMbps >= 10000 {
+				conn = "SFP+"
+			}
+			desc := iface.Description
+			if desc == "" && iface.AltName != "" {
+				desc = "altname " + iface.AltName
+			}
+			page.PhysicalPorts = append(page.PhysicalPorts, demo.PhysicalPort{
+				Name:        iface.Name,
+				Connector:   conn,
+				Speed:       formatSpeedShort(iface.SpeedMbps),
+				Status:      iface.State,
+				SL:          iface.SL,
+				Description: desc,
+				Href:        "/interfaces/" + iface.Name,
+				Children:    childrenOf[iface.Name],
+			})
+		}
+	}
+
+	records := make([]demo.Record, 0, len(snap.Interfaces.Interfaces))
+	for i, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal {
+			continue
+		}
+		addrs := make([]demo.InterfaceAddress, len(iface.Addresses))
+		addrParts := make([]string, len(iface.Addresses))
+		for idx, a := range iface.Addresses {
+			addrs[idx] = demo.InterfaceAddress{
+				CIDR:  a.CIDR,
+				Scope: a.Scope,
+				Peer:  a.Peer,
+				Meta:  a.Meta,
+			}
+			if a.Peer != "" {
+				addrParts[idx] = a.CIDR + " ↔ " + a.Peer
+			} else {
+				addrParts[idx] = a.CIDR
+			}
+		}
+		addrSummary := "—"
+		if len(addrParts) > 0 {
+			addrSummary = strings.Join(addrParts, " · ")
+		}
+
+		linkDesc := formatLinkSummary(iface)
+		rxLabel, txLabel := "—", "—"
+		tpSummary := "—"
+		var sparkRX, sparkTX []int
+		var errNote string
+		var errs, drops int
+
+		if r, ok := snap.Rates[iface.Name]; ok && r.HasRate && iface.LinkUp && iface.Kind != "Loopback" {
+			rxLabel = formatRate(r.RxBps)
+			txLabel = formatRate(r.TxBps)
+			tpSummary = rxLabel + " / " + txLabel
+			sparkRX, sparkTX = p.store.InterfaceSpark(iface.Name, 20)
+			if len(sparkRX) == 0 {
+				sparkRX, sparkTX = []int{0}, []int{0}
+			}
+			errNote, errs, drops = buildErrorNote(iface.Counters, r)
+		} else if iface.LinkUp && iface.Kind != "Loopback" {
+			errNote, errs, drops = buildErrorNote(iface.Counters, ring.InterfaceRates{})
+		}
+
+		desc := iface.Description
+		if desc == "" {
+			if iface.Parent != "" {
+				desc = "Over " + iface.Parent
+			} else if iface.AltName != "" {
+				desc = "altname " + iface.AltName
+			} else {
+				desc = iface.Kind
+			}
+		}
+
+		prefix := ""
+		if iface.Depth > 0 {
+			prefix = "└─"
+		}
+		rec := demo.Record{
+			ID:         iface.Name,
+			Name:       iface.Name,
+			Status:     iface.State,
+			Detail:     desc,
+			Related:    "/interfaces/" + iface.Name,
+			Values:     []string{addrSummary, iface.VRF, linkDesc, tpSummary},
+			Category:   iface.Kind,
+			Icon:       interfaceIcon(iface.Kind),
+			Color:      i%16 + 1,
+			Errors:     errs,
+			Drops:      drops,
+			ErrorNote:  errNote,
+			AltName:    iface.AltName,
+			Group:      iface.Group,
+			Parent:     iface.Parent,
+			Depth:      iface.Depth,
+			TreePrefix: prefix,
+			SL:         iface.SL,
+			MAC:        iface.MAC,
+			VRF:        iface.VRF,
+			MTU:        fmt.Sprintf("%d", iface.MTU),
+			Addresses:  addrs,
+			RXLabel:    rxLabel,
+			TXLabel:    txLabel,
+			Spark:      sparkRX,
+			SparkTX:    sparkTX,
+		}
+		records = append(records, rec)
+	}
+	page.Sections[0].Records = records
+	return page
+}
+
+func (p *Provider) interfaceDetailPage(name string, snap ring.Snapshot, hasSnap bool) (demo.Page, error) {
+	if !hasSnap {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	var target *collect.Interface
+	for i := range snap.Interfaces.Interfaces {
+		if snap.Interfaces.Interfaces[i].Name == name {
+			target = &snap.Interfaces.Interfaces[i]
+			break
+		}
+	}
+	if target == nil {
+		return demo.Page{}, demo.ErrNotFound
+	}
+
+	rates := snap.Rates[target.Name]
+	rxVal, txVal, rxPkts, txPkts := "—", "—", "—", "—"
+	if rates.HasRate && target.LinkUp {
+		rxVal = formatRate(rates.RxBps)
+		txVal = formatRate(rates.TxBps)
+		rxPkts = formatPps(rates.RxPps)
+		txPkts = formatPps(rates.TxPps)
+	}
+
+	descParts := []string{}
+	if target.Description != "" {
+		descParts = append(descParts, target.Description)
+	}
+	descParts = append(descParts, target.Kind, "VRF "+target.VRF)
+	if target.AltName != "" {
+		descParts = append(descParts, "altname "+target.AltName)
+	}
+	if target.Parent != "" {
+		descParts = append(descParts, "parent "+target.Parent)
+	}
+
+	totalErr := target.Counters.RxErrors + target.Counters.TxErrors
+	totalDrop := target.Counters.RxDropped + target.Counters.TxDropped
+	errStatus := "ok"
+	if totalErr > 0 {
+		errStatus = "warning"
+	}
+	dropStatus := "ok"
+	if rates.RxDropWin+rates.TxDropWin > 0 {
+		dropStatus = "warning"
+	}
+
+	detail := &demo.InterfaceDetail{
+		State:  target.State + " (" + target.SL + ")",
+		Mode:   formatLinkSummary(*target),
+		Driver: target.Driver,
+		MAC:    target.MAC,
+		Metrics: []demo.KPI{
+			{Name: "RX", Value: rxVal, Detail: rxPkts + " packets", Status: "ok"},
+			{Name: "TX", Value: txVal, Detail: txPkts + " packets", Status: "ok"},
+			{Name: "MTU", Value: fmt.Sprintf("%d", target.MTU), Detail: "VRF " + target.VRF, Status: "ok"},
+			{Name: "Errors", Value: fmt.Sprintf("%d", totalErr), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxErrors, target.Counters.TxErrors), Status: errStatus},
+			{Name: "Drops", Value: fmt.Sprintf("%d", totalDrop), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxDropped, target.Counters.TxDropped), Status: dropStatus},
+			{Name: "Carrier changes", Value: fmt.Sprintf("%d", target.CarrierChanges), Detail: "link state transitions", Status: "ok"},
+		},
+		Counters: []demo.InterfaceCounter{
+			{Name: "rx_bytes", Value: formatBytes(target.Counters.RxBytes), Delta: "since boot", Rate: rxVal},
+			{Name: "tx_bytes", Value: formatBytes(target.Counters.TxBytes), Delta: "since boot", Rate: txVal},
+			{Name: "rx_packets", Value: formatCount(target.Counters.RxPackets), Delta: "since boot", Rate: rxPkts},
+			{Name: "tx_packets", Value: formatCount(target.Counters.TxPackets), Delta: "since boot", Rate: txPkts},
+			{Name: "rx_errors", Value: formatCount(target.Counters.RxErrors), Delta: fmt.Sprintf("+%d win", rates.RxErrWin), Rate: "—"},
+			{Name: "tx_errors", Value: formatCount(target.Counters.TxErrors), Delta: fmt.Sprintf("+%d win", rates.TxErrWin), Rate: "—"},
+			{Name: "rx_dropped", Value: formatCount(target.Counters.RxDropped), Delta: fmt.Sprintf("+%d win", rates.RxDropWin), Rate: "—"},
+			{Name: "tx_dropped", Value: formatCount(target.Counters.TxDropped), Delta: fmt.Sprintf("+%d win", rates.TxDropWin), Rate: "—"},
+		},
+	}
+
+	addrRecords := make([]demo.Record, 0, len(target.Addresses))
+	for i, a := range target.Addresses {
+		val := a.CIDR
+		if a.Peer != "" {
+			val += " ↔ " + a.Peer
+		}
+		scope := a.Scope
+		if a.Meta != "" {
+			scope += " · " + a.Meta
+		}
+		addrRecords = append(addrRecords, demo.Record{
+			ID:      fmt.Sprintf("addr-%d", i),
+			Name:    a.Scope,
+			Status:  target.State,
+			Detail:  fmt.Sprintf("Active %s address on %s.", scope, target.Name),
+			Related: "/interfaces",
+			Values:  []string{val, scope},
+		})
+	}
+	if len(addrRecords) == 0 {
+		addrRecords = append(addrRecords, demo.Record{
+			ID: "addr-none", Name: "No addresses", Status: target.State,
+			Detail: "No IPv4 or IPv6 addresses assigned.", Values: []string{"—", "Unassigned"},
+		})
+	}
+
+	counterRecords := []demo.Record{
+		{ID: "rx-bytes", Name: "rx_bytes", Status: "OK", Detail: "Total received bytes since boot.", Values: []string{formatBytes(target.Counters.RxBytes), rxVal}},
+		{ID: "tx-bytes", Name: "tx_bytes", Status: "OK", Detail: "Total transmitted bytes since boot.", Values: []string{formatBytes(target.Counters.TxBytes), txVal}},
+		{ID: "rx-packets", Name: "rx_packets", Status: "OK", Detail: "Total received packets since boot.", Values: []string{formatCount(target.Counters.RxPackets), rxPkts}},
+		{ID: "tx-packets", Name: "tx_packets", Status: "OK", Detail: "Total transmitted packets since boot.", Values: []string{formatCount(target.Counters.TxPackets), txPkts}},
+		{ID: "rx-errors", Name: "rx_errors", Status: statusForNonZero(target.Counters.RxErrors), Detail: fmt.Sprintf("CRC %d · FIFO %d.", target.Counters.RxCRCErr, target.Counters.RxFifoErr), Values: []string{formatCount(target.Counters.RxErrors), fmt.Sprintf("+%d in window", rates.RxErrWin)}},
+		{ID: "tx-errors", Name: "tx_errors", Status: statusForNonZero(target.Counters.TxErrors), Detail: fmt.Sprintf("Collisions %d.", target.Counters.Collisions), Values: []string{formatCount(target.Counters.TxErrors), fmt.Sprintf("+%d in window", rates.TxErrWin)}},
+		{ID: "rx-dropped", Name: "rx_dropped", Status: statusForNonZero(rates.RxDropWin), Detail: "Received packets dropped by kernel/driver.", Values: []string{formatCount(target.Counters.RxDropped), fmt.Sprintf("+%d in window", rates.RxDropWin)}},
+		{ID: "tx-dropped", Name: "tx_dropped", Status: statusForNonZero(rates.TxDropWin), Detail: "Transmitted packets dropped by kernel/driver.", Values: []string{formatCount(target.Counters.TxDropped), fmt.Sprintf("+%d in window", rates.TxDropWin)}},
+	}
+
+	page := demo.Page{
+		Path:            "/interfaces/" + target.Name,
+		Title:           target.Name,
+		Description:     strings.Join(descParts, " · "),
+		Source:          "Linux Netlink & /sys/class/net",
+		InterfaceDetail: detail,
+		Sections: []demo.Section{
+			{
+				ID: "overview", Title: "Overview", Columns: []string{"RX", "TX", "Link", "MTU", "VRF"},
+				Records: []demo.Record{{
+					ID: "rate", Name: "Live snapshot", Status: target.State + " (" + target.SL + ")",
+					Detail: strings.Join(descParts, " · "), Related: "/interfaces",
+					Values: []string{rxVal, txVal, formatLinkSummary(*target), fmt.Sprintf("%d", target.MTU), target.VRF},
+				}},
+			},
+			{ID: "counters", Title: "Counters", Columns: []string{"Total", "Rate / Window"}, Records: counterRecords},
+			{ID: "addresses", Title: "Addresses", Columns: []string{"Address", "Scope"}, Records: addrRecords},
+		},
+	}
+
+	if pts := p.store.InterfaceSeries(target.Name, 12); len(pts) >= 2 {
+		maxBps := 0.0
+		for _, pt := range pts {
+			maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
+		}
+		scale, unit := 1_000_000.0, "Mb/s"
+		if maxBps < 1_000_000 {
+			scale, unit = 1_000.0, "kb/s"
+		}
+		rxS := make([]int, len(pts))
+		txS := make([]int, len(pts))
+		peak := 1
+		for i, pt := range pts {
+			rxS[i] = int(math.Round(pt.RxBps / scale))
+			txS[i] = int(math.Round(pt.TxBps / scale))
+			peak = max(peak, rxS[i], txS[i])
+		}
+		page.Series = map[string]*demo.Series{
+			"overview": {
+				Title: "Throughput · RX above / TX below",
+				Unit:  unit,
+				Max:   niceCeiling(peak),
+				Points: rxS,
+				TX:     txS,
+			},
+		}
+	}
+	return page, nil
+}
+
+func (p *Provider) systemPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/system",
+		Title:       "System",
+		Description: "Live CPU, memory, thermal, storage wear, and OS telemetry.",
+		Source:      "/proc & /sys",
+		Sections: []demo.Section{
+			{ID: "resources", Title: "Resources", Columns: []string{"Reading", "Detail"}},
+			{ID: "storage", Title: "Storage & images", Columns: []string{"Reading", "Detail"}},
+		},
+	}
+	if !hasSnap {
+		return page
+	}
+
+	var resRecords []demo.Record
+	var meters []demo.Meter
+
+	// CPU
+	cpuReading, cpuStatus := "Sampling…", "Unknown"
+	cpuDetail := snap.System.CPUModel
+	if snap.HasCPU {
+		cpuPct := int(math.Round(snap.CPUTotal))
+		cpuReading = fmt.Sprintf("%d%%", cpuPct)
+		cpuStatus = "Healthy"
+		if cpuPct >= 85 {
+			cpuStatus = "Warning"
+		}
+		if len(snap.CPUCores) > 0 {
+			parts := make([]string, len(snap.CPUCores))
+			for i, v := range snap.CPUCores {
+				parts[i] = fmt.Sprintf("C%d %d%%", i, int(math.Round(v)))
+			}
+			if cpuDetail != "" {
+				cpuDetail += " · "
+			}
+			cpuDetail += strings.Join(parts, ", ")
+		}
+		meters = append(meters, demo.Meter{ID: "cpu", Label: "CPU utilization", Reading: cpuReading, Value: cpuPct, Capacity: 100})
+	}
+	if snap.System.Load != nil {
+		loadStr := fmt.Sprintf("load %.2f / %.2f / %.2f", snap.System.Load[0], snap.System.Load[1], snap.System.Load[2])
+		if cpuDetail != "" {
+			cpuDetail += " · " + loadStr
+		} else {
+			cpuDetail = loadStr
+		}
+	}
+	resRecords = append(resRecords, demo.Record{
+		ID: "cpu", Name: "CPU", Status: cpuStatus, Detail: cpuDetail, Values: []string{cpuReading, cpuDetail},
+	})
+
+	// Memory
+	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
+		used := m.TotalBytes - m.AvailableBytes
+		pct := int(math.Round(100.0 * float64(used) / float64(m.TotalBytes)))
+		st := "Healthy"
+		if pct >= 85 {
+			st = "Warning"
+		}
+		readStr := fmt.Sprintf("%s (%d%%)", formatGiB(used), pct)
+		detStr := fmt.Sprintf("%s total · %s available", formatGiB(m.TotalBytes), formatGiB(m.AvailableBytes))
+		resRecords = append(resRecords, demo.Record{
+			ID: "memory", Name: "Memory", Status: st, Detail: detStr, Values: []string{readStr, detStr},
+		})
+		meters = append(meters, demo.Meter{ID: "memory", Label: "Memory used", Reading: fmt.Sprintf("%d%%", pct), Value: pct, Capacity: 100})
+	}
+
+	// Thermals
+	for i, th := range snap.System.Thermals {
+		st := "Healthy"
+		det := "hwmon / thermal sensor"
+		if th.CritC != nil {
+			det = fmt.Sprintf("critical %.0f °C", *th.CritC)
+			if th.TempC >= *th.CritC-10 {
+				st = "Warning"
+			}
+		} else if th.MaxC != nil {
+			det = fmt.Sprintf("max %.0f °C", *th.MaxC)
+			if th.TempC >= *th.MaxC {
+				st = "Warning"
+			}
+		} else if th.TempC >= 80 {
+			st = "Warning"
+		}
+		resRecords = append(resRecords, demo.Record{
+			ID:     fmt.Sprintf("thermal-%d", i),
+			Name:   "Thermal · " + th.Name,
+			Status: st,
+			Detail: det,
+			Values: []string{fmt.Sprintf("%.1f °C", th.TempC), det},
+		})
+	}
+
+	// Fans
+	for i, fan := range snap.System.Fans {
+		resRecords = append(resRecords, demo.Record{
+			ID:     fmt.Sprintf("fan-%d", i),
+			Name:   "Fan · " + fan.Name,
+			Status: "Healthy",
+			Detail: "Tachometer reading from hwmon.",
+			Values: []string{fmt.Sprintf("%d rpm", fan.RPM), "Active"},
+		})
+	}
+
+	// Conntrack
+	if ct := snap.System.Conntrack; ct != nil {
+		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
+		st := "Healthy"
+		if pct >= 80 {
+			st = "Warning"
+		}
+		resRecords = append(resRecords, demo.Record{
+			ID:     "conntrack",
+			Name:   "Conntrack table",
+			Status: st,
+			Detail: fmt.Sprintf("%s of %s entries (%.1f%%).", formatCount(ct.Count), formatCount(ct.Max), pct),
+			Values: []string{formatCount(ct.Count), fmt.Sprintf("of %s (%.1f%%)", formatCount(ct.Max), pct)},
+		})
+	}
+	page.Sections[0].Records = resRecords
+	if len(meters) > 0 {
+		page.Meters = map[string][]demo.Meter{"resources": meters}
+	}
+
+	// Live CPU chart & per-core heatmap from RAM ring.
+	if labels, total, cores := p.store.CPUSeries(7); len(total) >= 2 {
+		page.Series = map[string]*demo.Series{
+			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total},
+		}
+		if len(cores) > 0 {
+			rows := make([]demo.HeatmapRow, len(cores))
+			for i, c := range cores {
+				rows[i] = demo.HeatmapRow{
+					ID:       fmt.Sprintf("core%d", i),
+					RecordID: "cpu",
+					Label:    fmt.Sprintf("Core %d", i),
+					Samples:  c,
+				}
+			}
+			page.Heatmaps = map[string]*demo.Heatmap{
+				"resources": {
+					Title:    "Per-core CPU utilization",
+					Unit:     "%",
+					Capacity: 100,
+					Buckets:  labels,
+					Rows:     rows,
+				},
+			}
+		}
+	}
+
+	// Storage & OS info tab.
+	var storRecords []demo.Record
+	for _, bw := range snap.System.Storage {
+		st := "Healthy"
+		if bw.MaxPct >= 50 || bw.PreEOL == "Warning" || bw.PreEOL == "Urgent" {
+			st = "Warning"
+		}
+		det := fmt.Sprintf("Type A: %s · Type B: %s", bw.TypeAPct, bw.TypeBPct)
+		if bw.PreEOL != "" {
+			det += " · Pre-EOL: " + bw.PreEOL
+		}
+		if bw.Model != "" {
+			det = bw.Model + " · " + det
+		}
+		storRecords = append(storRecords, demo.Record{
+			ID:     "wear-" + bw.Device,
+			Name:   "eMMC wear (" + bw.Device + ")",
+			Status: st,
+			Detail: det,
+			Values: []string{bw.LifeTimeRaw, det},
+		})
+	}
+	osName := snap.System.OSPrettyName
+	if osName == "" {
+		osName = "Linux"
+	}
+	uptimeStr := "Unavailable"
+	if snap.System.UptimeSeconds != nil {
+		uptimeStr = system.FormatUptime(*snap.System.UptimeSeconds) + " uptime"
+	}
+	storRecords = append(storRecords, demo.Record{
+		ID:     "boot",
+		Name:   "Operating system",
+		Status: "Running",
+		Detail: "Kernel " + snap.System.Kernel,
+		Values: []string{osName, uptimeStr},
+	})
+	if snap.System.Kernel != "" {
+		storRecords = append(storRecords, demo.Record{
+			ID:     "kernel",
+			Name:   "Kernel",
+			Status: "Running",
+			Detail: snap.System.CPUModel,
+			Values: []string{snap.System.Kernel, snap.System.Hostname},
+		})
+	}
+	page.Sections[1].Records = storRecords
+	return page
+}
+
+func (p *Provider) healthPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/health",
+		Title:       "Health & Alerts",
+		Description: "Live threshold checks across interfaces, CPU, memory, thermals, and eMMC wear.",
+		Source:      "Live threshold checks",
+		Sections: []demo.Section{
+			{ID: "active", Title: "Active", Columns: []string{"Observed", "Threshold"}},
+		},
+	}
+	if !hasSnap {
+		return page
+	}
+	page.Sections[0].Records = activeAlerts(snap)
+	return page
+}
+
+func activeAlerts(snap ring.Snapshot) []demo.Record {
+	var alerts []demo.Record
+	if snap.HasCPU && snap.CPUTotal >= 85 {
+		alerts = append(alerts, demo.Record{
+			ID: "cpu-high", Name: "High CPU utilization", Status: "Warning",
+			Detail:  fmt.Sprintf("Aggregate CPU utilization is %.0f%%.", snap.CPUTotal),
+			Related: "/system", Values: []string{fmt.Sprintf("%.0f%%", snap.CPUTotal), "85%"},
+		})
+	}
+	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
+		pct := 100.0 * float64(m.TotalBytes-m.AvailableBytes) / float64(m.TotalBytes)
+		if pct >= 85 {
+			alerts = append(alerts, demo.Record{
+				ID: "mem-high", Name: "High memory utilization", Status: "Warning",
+				Detail:  fmt.Sprintf("Memory utilization is %.0f%%.", pct),
+				Related: "/system", Values: []string{fmt.Sprintf("%.0f%%", pct), "85%"},
+			})
+		}
+	}
+	for i, th := range snap.System.Thermals {
+		thresh := 80.0
+		if th.CritC != nil {
+			thresh = *th.CritC - 10
+		} else if th.MaxC != nil {
+			thresh = *th.MaxC
+		}
+		if th.TempC >= thresh {
+			alerts = append(alerts, demo.Record{
+				ID: fmt.Sprintf("temp-%d", i), Name: "High temperature · " + th.Name, Status: "Warning",
+				Detail:  fmt.Sprintf("%s reached %.1f °C.", th.Name, th.TempC),
+				Related: "/system", Values: []string{fmt.Sprintf("%.1f °C", th.TempC), fmt.Sprintf("%.0f °C", thresh)},
+			})
+		}
+	}
+	for _, bw := range snap.System.Storage {
+		if bw.MaxPct >= 50 || bw.PreEOL == "Warning" || bw.PreEOL == "Urgent" {
+			alerts = append(alerts, demo.Record{
+				ID: "emmc-" + bw.Device, Name: "eMMC wear advisory · " + bw.Device, Status: "Warning",
+				Detail:  fmt.Sprintf("EXT_CSD wear %s (Type B %s).", bw.LifeTimeRaw, bw.TypeBPct),
+				Related: "/system", Values: []string{bw.TypeBPct, "50%"},
+			})
+		}
+	}
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal {
+			continue
+		}
+		r := snap.Rates[iface.Name]
+		if note, _, _ := buildErrorNote(iface.Counters, r); note != "" {
+			alerts = append(alerts, demo.Record{
+				ID: "iface-" + iface.Name, Name: "Interface faults · " + iface.Name, Status: "Warning",
+				Detail:  fmt.Sprintf("%s reported %s.", iface.Name, note),
+				Related: "/interfaces/" + iface.Name, Values: []string{note, "0"},
+			})
+		}
+	}
+	return alerts
+}
+
+func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
+	var kpis []demo.KPI
+
+	// CPU
+	if snap.HasCPU {
+		st := "ok"
+		if snap.CPUTotal >= 85 {
+			st = "warning"
+		}
+		det := fmt.Sprintf("%d cores", len(snap.CPUCores))
+		if snap.System.Load != nil {
+			det += fmt.Sprintf(" · load %.2f", snap.System.Load[0])
+		}
+		kpis = append(kpis, demo.KPI{Name: "CPU", Value: fmt.Sprintf("%.0f%%", snap.CPUTotal), Detail: det, Status: st})
+	} else {
+		det := "Sampling…"
+		if snap.System.Load != nil {
+			det = fmt.Sprintf("load %.2f", snap.System.Load[0])
+		}
+		kpis = append(kpis, demo.KPI{Name: "CPU", Value: "—", Detail: det, Status: "unknown"})
+	}
+
+	// Memory
+	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
+		used := m.TotalBytes - m.AvailableBytes
+		pct := 100.0 * float64(used) / float64(m.TotalBytes)
+		st := "ok"
+		if pct >= 85 {
+			st = "warning"
+		}
+		kpis = append(kpis, demo.KPI{
+			Name: "Memory", Value: formatGiB(used),
+			Detail: fmt.Sprintf("of %s · %.0f%%", formatGiB(m.TotalBytes), pct), Status: st,
+		})
+	} else {
+		kpis = append(kpis, demo.KPI{Name: "Memory", Value: "Unavailable", Detail: "No /proc/meminfo", Status: "unknown"})
+	}
+
+	// Temperature
+	if len(snap.System.Thermals) > 0 {
+		hottest := snap.System.Thermals[0]
+		for _, t := range snap.System.Thermals[1:] {
+			if t.TempC > hottest.TempC {
+				hottest = t
+			}
+		}
+		st := "ok"
+		det := hottest.Name
+		if hottest.CritC != nil {
+			det = fmt.Sprintf("%s · crit %.0f °C", hottest.Name, *hottest.CritC)
+			if hottest.TempC >= *hottest.CritC-10 {
+				st = "warning"
+			}
+		} else if hottest.TempC >= 80 {
+			st = "warning"
+		}
+		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: fmt.Sprintf("%.0f °C", hottest.TempC), Detail: det, Status: st})
+	} else {
+		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: "Unavailable", Detail: "No hwmon sensor", Status: "unknown"})
+	}
+
+	// Conntrack
+	if ct := snap.System.Conntrack; ct != nil {
+		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
+		st := "ok"
+		if pct >= 80 {
+			st = "warning"
+		}
+		kpis = append(kpis, demo.KPI{
+			Name: "Conntrack", Value: formatCompact(ct.Count),
+			Detail: fmt.Sprintf("of %s · %.1f%%", formatCompact(ct.Max), pct), Status: st,
+		})
+	} else {
+		kpis = append(kpis, demo.KPI{Name: "Conntrack", Value: "Unavailable", Detail: "Not active", Status: "unknown"})
+	}
+
+	// Interfaces up/total
+	var up, total int
+	for _, iface := range snap.Interfaces.Interfaces {
+		if iface.KernelInternal || iface.Kind == "Loopback" {
+			continue
+		}
+		total++
+		if iface.LinkUp {
+			up++
+		}
+	}
+	kpis = append(kpis, demo.KPI{
+		Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
+		Detail: "links up", Status: "ok",
+	})
+
+	// Uptime
+	if snap.System.UptimeSeconds != nil {
+		kpis = append(kpis, demo.KPI{
+			Name: "Uptime", Value: system.FormatUptime(*snap.System.UptimeSeconds),
+			Detail: snap.System.OSPrettyName, Status: "ok",
+		})
+	}
+	return kpis
+}
+
+func unimplementedPage(path string) (demo.Page, bool) {
+	titles := map[string]string{
+		"/clients":       "Traffic & Clients",
+		"/routing":       "Routing",
+		"/firewall":      "Firewall",
+		"/conntrack":     "Conntrack & NAT",
+		"/vpn/wireguard": "WireGuard",
+		"/qos":           "QoS",
+		"/topology":      "Topology",
+		"/services":      "Services",
+		"/dataplane":     "Dataplane (ASK2)",
+		"/config":        "Configuration",
+		"/logs":          "Logs & Events",
+		"/diagnostics":   "Diagnostics",
+	}
+	title, ok := titles[path]
+	if !ok {
+		return demo.Page{}, false
+	}
+	return demo.Page{
+		Path:        path,
+		Title:       title,
+		Description: "Live collector not yet wired for this view (Vertical Slice #1 covers Overview, Interfaces, System, and Health).",
+		Source:      "Not yet collected",
+		Sections: []demo.Section{
+			{ID: "overview", Title: "Overview", Columns: []string{"Status"}},
+		},
+	}, true
+}
+
+func pickWAN(snap collect.InterfaceSnapshot) *collect.Interface {
+	if snap.DefaultRoute != nil && snap.DefaultRoute.IfName != "" {
+		for i := range snap.Interfaces {
+			if snap.Interfaces[i].Name == snap.DefaultRoute.IfName {
+				return &snap.Interfaces[i]
+			}
+		}
+	}
+	for i := range snap.Interfaces {
+		it := &snap.Interfaces[i]
+		if !it.KernelInternal && it.Kind != "Loopback" && it.LinkUp && len(it.Addresses) > 0 {
+			return it
+		}
+	}
+	return nil
+}
+
+func firstAddrOfScope(addrs []collect.Address, scope string) *collect.Address {
+	for i := range addrs {
+		if addrs[i].Scope == scope {
+			return &addrs[i]
+		}
+	}
+	return nil
+}
+
+func buildErrorNote(c collect.Counters, r ring.InterfaceRates) (note string, errs, drops int) {
+	rxErr := r.RxErrWin
+	txErr := r.TxErrWin
+	if rxErr == 0 && c.RxErrors > 0 {
+		rxErr = c.RxErrors
+	}
+	if txErr == 0 && c.TxErrors > 0 {
+		txErr = c.TxErrors
+	}
+	rxDrop := r.RxDropWin
+	txDrop := r.TxDropWin
+
+	errs = int(rxErr + txErr)
+	drops = int(rxDrop + txDrop)
+	var parts []string
+	if rxErr > 0 {
+		parts = append(parts, fmt.Sprintf("%d rx err", rxErr))
+	}
+	if txErr > 0 {
+		parts = append(parts, fmt.Sprintf("%d tx err", txErr))
+	}
+	if rxDrop > 0 {
+		parts = append(parts, fmt.Sprintf("%d rx drop", rxDrop))
+	}
+	if txDrop > 0 {
+		parts = append(parts, fmt.Sprintf("%d tx drop", txDrop))
+	}
+	return strings.Join(parts, " · "), errs, drops
+}
+
+func formatLinkSummary(iface collect.Interface) string {
+	switch iface.Kind {
+	case "VLAN":
+		if iface.VLANID > 0 {
+			return fmt.Sprintf("802.1Q · ID %d", iface.VLANID)
+		}
+		return "802.1Q"
+	case "PPPoE":
+		if iface.Parent != "" {
+			return "PPPoE · " + iface.Parent
+		}
+		return "PPPoE"
+	case "Loopback":
+		return "Virtual"
+	case "WireGuard", "IPsec", "Tunnel":
+		return "L3 overlay"
+	}
+	if !iface.LinkUp {
+		if iface.AdminUp {
+			return "No carrier"
+		}
+		return "Admin down"
+	}
+	if iface.SpeedMbps > 0 {
+		sp := formatSpeedShort(iface.SpeedMbps)
+		if iface.Duplex != "" {
+			sp += " " + iface.Duplex
+		}
+		if iface.SpeedMbps >= 10000 {
+			sp += " · SFP+"
+		}
+		return sp
+	}
+	if iface.Qdisc != "" {
+		return iface.Qdisc
+	}
+	return "Virtual"
+}
+
+func interfaceIcon(kind string) string {
+	switch kind {
+	case "Ethernet":
+		return "fa-ethernet"
+	case "VLAN":
+		return "fa-layer-group"
+	case "PPPoE":
+		return "fa-plug"
+	case "Bridge":
+		return "fa-bridge"
+	case "Bond":
+		return "fa-link"
+	case "WireGuard":
+		return "fa-lock-keyhole"
+	case "IPsec":
+		return "fa-shield-halved"
+	case "Loopback":
+		return "fa-arrows-rotate"
+	default:
+		return "fa-ethernet"
+	}
+}
+
+func formatSpeedShort(mbps int) string {
+	switch {
+	case mbps <= 0:
+		return "—"
+	case mbps >= 1000 && mbps%1000 == 0:
+		return fmt.Sprintf("%dG", mbps/1000)
+	case mbps >= 1000:
+		return fmt.Sprintf("%.1fG", float64(mbps)/1000.0)
+	default:
+		return fmt.Sprintf("%dM", mbps)
+	}
+}
+
+func formatRate(bps float64) string {
+	switch {
+	case bps >= 1_000_000_000:
+		return fmt.Sprintf("%.2f Gb/s", bps/1_000_000_000)
+	case bps >= 100_000_000:
+		return fmt.Sprintf("%.0f Mb/s", bps/1_000_000)
+	case bps >= 1_000_000:
+		return fmt.Sprintf("%.1f Mb/s", bps/1_000_000)
+	case bps >= 1_000:
+		return fmt.Sprintf("%.1f kb/s", bps/1_000)
+	default:
+		return fmt.Sprintf("%.0f b/s", bps)
+	}
+}
+
+func formatPps(pps float64) string {
+	switch {
+	case pps >= 1_000_000:
+		return fmt.Sprintf("%.1f M/s", pps/1_000_000)
+	case pps >= 1_000:
+		return fmt.Sprintf("%.1f k/s", pps/1_000)
+	default:
+		return fmt.Sprintf("%.0f/s", pps)
+	}
+}
+
+func formatBytes(b uint64) string {
+	const (
+		kb = 1024.0
+		mb = kb * 1024
+		gb = mb * 1024
+		tb = gb * 1024
+	)
+	f := float64(b)
+	switch {
+	case f >= tb:
+		return fmt.Sprintf("%.2f TiB", f/tb)
+	case f >= gb:
+		return fmt.Sprintf("%.2f GiB", f/gb)
+	case f >= mb:
+		return fmt.Sprintf("%.1f MiB", f/mb)
+	case f >= kb:
+		return fmt.Sprintf("%.1f KiB", f/kb)
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}
+
+func formatGiB(b uint64) string {
+	gb := float64(b) / (1024 * 1024 * 1024)
+	if gb >= 1 {
+		return fmt.Sprintf("%.1f GiB", gb)
+	}
+	return fmt.Sprintf("%.0f MiB", float64(b)/(1024*1024))
+}
+
+func formatCount(n uint64) string {
+	s := fmt.Sprintf("%d", n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+		if len(s) > rem {
+			b.WriteByte(',')
+		}
+	}
+	for i := rem; i < len(s); i += 3 {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+func formatCompact(n uint64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}
+
+func statusForNonZero(v uint64) string {
+	if v > 0 {
+		return "Warning"
+	}
+	return "OK"
+}
+
+func niceCeiling(peak int) int {
+	steps := []int{10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000}
+	for _, s := range steps {
+		if peak <= s {
+			return s
+		}
+	}
+	return ((peak + 9999) / 10000) * 10000
+}
+
+func axisLabels(ceil int) [5]string {
+	return [5]string{
+		formatCount(uint64(ceil)),
+		formatCount(uint64(ceil * 3 / 4)),
+		formatCount(uint64(ceil / 2)),
+		formatCount(uint64(ceil / 4)),
+		"0",
+	}
+}

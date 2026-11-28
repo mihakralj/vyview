@@ -17,7 +17,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Heading}} · vyview demo</title>
+  <title>{{.Heading}} · {{if .Live}}vyview{{else}}vyview demo{{end}}</title>
   <script>{{template "theme-script"}}</script>
   <link rel="stylesheet" href="/assets/utilities.css">
   <link rel="stylesheet" href="/assets/app.css">
@@ -51,8 +51,8 @@
   </aside>
 {{end}}
 {{define "topbar"}}<header class="topbar">
-  <div class="breadcrumb"><span>demo-router</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong></div>
-  <div class="top-actions"><a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a><span class="demo-badge font-semibold"><span aria-hidden="true">●</span> Demo data</span></div>
+  <div class="breadcrumb"><span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong></div>
+  <div class="top-actions"><a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a><span class="demo-badge{{if .Live}} live-badge{{end}} font-semibold"><span aria-hidden="true">●</span> {{if .Live}}Live{{else}}Demo data{{end}}</span></div>
 </header>{{end}}
 {{define "mobile"}}<nav class="mobile-nav" aria-label="Page navigation">
   {{range .Mobile}}{{if eq .Title "Overview"}}<a href="{{if eq $.Heading "Overview"}}#main{{else}}{{.Href}}{{end}}" {{if .Current}}aria-current="page"{{end}}>Overview</a>

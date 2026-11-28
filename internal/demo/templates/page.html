@@ -8,16 +8,16 @@
       <div class="page-heading">
         <div>
           <h1>{{.Title}}</h1>
-          <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}
-            · driver {{.Driver}} · MAC {{.MAC}}</p>{{end}}
-        </div><span class="source">Fixture · {{.Source}}</span>
+          <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}{{if .Driver}}
+            · driver {{.Driver}}{{end}}{{if and .MAC (ne .MAC `n/a`)}} · MAC {{.MAC}}{{end}}</p>{{end}}
+        </div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}} · {{.Source}}</span>
       </div>
       {{if gt (len .Tabs) 1}}<nav class="tabs" aria-label="Section views">{{range .Tabs}}<a href="{{.Href}}" {{if
           .Current}}aria-current="page" {{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
       {{if .Options}}
       <section class="card">
-        <h2>Demo preferences</h2>
-        <nav class="tabs" aria-label="Demo preferences">{{range .Options}}<a href="{{.Href}}" {{if
+        <h2>{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}</h2>
+        <nav class="tabs" aria-label="{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}">{{range .Options}}<a href="{{.Href}}" {{if
             .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
       </section>
       {{else}}
@@ -68,7 +68,7 @@
       {{end}}
       {{range .EvidencePanels}}<section class="card analytics">
         <div class="card-heading">
-          <h2>{{.Title}}</h2><span class="source">Fixture · {{.Source}}</span>
+          <h2>{{.Title}}</h2><span class="source">{{if $.Shell.Live}}Live{{else}}Fixture{{end}} · {{.Source}}</span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="{{.Title}}">
           <table>
@@ -89,7 +89,7 @@
         {{if .InterfaceDetail.HasOptics}}
         <section class="card" aria-labelledby="optics-title">
           <div class="card-heading">
-            <h2 id="optics-title">Optics · SFP+ DOM</h2><span class="source">Fixture</span>
+            <h2 id="optics-title">Optics · SFP+ DOM</h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span>
           </div>
           {{range .InterfaceDetail.Optics}}<div class="optics-row">
             <div><strong>{{.Name}}</strong><span>{{.Value}} · {{.Status}}</span></div><meter min="{{.AlarmLow}}"
@@ -101,24 +101,26 @@
           <a href="{{range .Tabs}}{{if eq .Title `Optics`}}{{.Href}}{{end}}{{end}}">View optics details</a>
         </section>
         {{end}}
+        {{if or .PacketPath .ErrorPath}}
         <div class="interface-trends">
           <section class="card">
-            <h2>Packets/s · example trend</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
-              aria-label="Example receive packet trend">
+            <h2>Packets/s · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
+              aria-label="Receive packet trend">
               <path class="chart-rx" d="{{.PacketPath}}"></path>
             </svg>
           </section>
           <section class="card">
-            <h2>Errors &amp; drops · example trend</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
-              aria-label="Example error spike">
+            <h2>Errors &amp; drops · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
+              aria-label="Error trend">
               <path class="error-chart" d="{{.ErrorPath}}"></path>
             </svg>
-            <p class="muted">Example error spike · not live</p>
+            {{if not .Shell.Live}}<p class="muted">Example error spike · not live</p>{{end}}
           </section>
         </div>
+        {{end}}
         <section class="card">
           <h2>Addresses &amp; neighbors</h2>
-          <p class="muted">Fixture · example addressing</p>{{range .Sections}}{{if eq .ID `addresses`}}<ul
+          <p class="muted">{{if .Shell.Live}}Live · kernel addressing{{else}}Fixture · example addressing{{end}}</p>{{range .Sections}}{{if eq .ID `addresses`}}<ul
             class="address-list">{{range .Records}}<li><strong>{{.Name}}</strong> <span class="mono">{{index .Values
                 0}}</span> · {{.Status}}</li>{{end}}</ul>{{end}}{{end}}<a
             href="{{range .Tabs}}{{if eq .Title `Addresses`}}{{.Href}}{{end}}{{end}}">View addresses</a>
@@ -126,7 +128,7 @@
       </div>
       <section class="card analytics" aria-labelledby="driver-title">
         <div class="card-heading">
-          <h2 id="driver-title">Driver counters · fixture</h2><span class="source">Example snapshot</span>
+          <h2 id="driver-title">{{if .Shell.Live}}Interface counters{{else}}Driver counters · fixture{{end}}</h2><span class="source">{{if .Shell.Live}}Live{{else}}Example snapshot{{end}}</span>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Driver counters">
           <table>
@@ -161,7 +163,7 @@
           {{if .Options}}<nav class="range" aria-label="Heatmap range">{{range .Options}}<a href="{{.Href}}" {{if
               .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
         </div>
-        <p class="muted">Simulated samples in {{.Unit}}. Select a cell to inspect the sample.</p>
+        <p class="muted">{{if $.Shell.Live}}Live{{else}}Simulated{{end}} samples in {{.Unit}}. Select a cell to inspect the sample.</p>
         <div class="table-wrap heatmap-wrap" tabindex="0" role="region" aria-label="{{.Title}} heatmap">
           <table class="heatmap">
             <thead>
@@ -181,7 +183,7 @@
       {{end}}
       {{if .Meters}}<section class="card analytics" aria-labelledby="visual-metrics-title">
         <div class="card-heading">
-          <h2 id="visual-metrics-title">At a glance</h2><span class="source">Fixture</span>
+          <h2 id="visual-metrics-title">At a glance</h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span>
         </div>
         <ul class="meter-grid">{{range .Meters}}<li>
             <div><a href="{{.Href}}">{{.Label}}</a><strong>{{.Reading}}</strong></div>
@@ -495,7 +497,7 @@
       </section>
       {{end}}
       {{end}}
-      <footer>Demonstration only · No router is connected · All data is simulated</footer>
+      <footer>{{.Shell.Footer}}</footer>
     </main>
   </div>
 </div>

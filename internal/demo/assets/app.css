@@ -423,6 +423,11 @@ html[data-rail="collapsed"] .rail nav a {
   font-weight: 700;
 }
 
+.demo-badge.live-badge {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
 .content {
   max-width: 1600px;
   margin: auto;
@@ -1834,9 +1839,15 @@ footer {
 
 .addr-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   white-space: nowrap;
+}
+
+.addr-peer {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 /* Borderless fixed-width typographic scope tags — zero boxes, straight CIDR column */
@@ -1880,10 +1891,6 @@ footer {
 
 .addr-cidr {
   color: var(--text);
-}
-
-.addr-peer {
-  color: var(--muted);
 }
 
 .addr-meta {
