@@ -66,8 +66,8 @@ func sparkline(values []int) string {
 	return pathForValues(values, ceiling)
 }
 
-// btopBars computes mirrored RX (rising above centerline) and TX (falling below
-// centerline) vertical spike bars on a shared scale inside viewBox="0 0 120 40".
+// btopBars computes mirrored TX (rising above centerline in blue) and RX
+// (falling below centerline in red) vertical spike bars on a shared scale inside viewBox="0 0 120 40".
 func btopBars(rx, tx []int) ([]SparkBar, []SparkBar) {
 	n := len(rx)
 	if n == 0 || len(tx) != n {
@@ -86,19 +86,19 @@ func btopBars(rx, tx []int) ([]SparkBar, []SparkBar) {
 	txBars := make([]SparkBar, 0, n)
 	for i := 0; i < n; i++ {
 		x := float64(i) * step
-		if rx[i] > 0 {
-			h := 18.0 * float64(rx[i]) / float64(ceiling)
-			if h < 1.5 {
-				h = 1.5
-			}
-			rxBars = append(rxBars, SparkBar{X: x, Y: 19.5 - h, Width: barW, Height: h})
-		}
 		if tx[i] > 0 {
 			h := 18.0 * float64(tx[i]) / float64(ceiling)
 			if h < 1.5 {
 				h = 1.5
 			}
-			txBars = append(txBars, SparkBar{X: x, Y: 20.5, Width: barW, Height: h})
+			txBars = append(txBars, SparkBar{X: x, Y: 19.5 - h, Width: barW, Height: h})
+		}
+		if rx[i] > 0 {
+			h := 18.0 * float64(rx[i]) / float64(ceiling)
+			if h < 1.5 {
+				h = 1.5
+			}
+			rxBars = append(rxBars, SparkBar{X: x, Y: 20.5, Width: barW, Height: h})
 		}
 	}
 	return rxBars, txBars

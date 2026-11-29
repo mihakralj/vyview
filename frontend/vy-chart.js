@@ -108,7 +108,8 @@ class VyChart extends HTMLElement {
     const vals = Array.isArray(payload.values) ? payload.values.map((arr) => arr.slice()) : []
     if (vals.length === 0) return
 
-    if (mode === 'mirrored' && vals.length >= 2) {
+    const isBtop = mode === 'btop' || mode === 'mirrored'
+    if (isBtop && vals.length >= 2) {
       vals[1] = vals[1].map((v) => (v == null ? null : -Math.abs(v)))
     }
     this._data = [ts, ...vals]
@@ -151,18 +152,26 @@ class VyChart extends HTMLElement {
       },
     ]
 
+    const barPaths = isBtop && uPlot.paths && uPlot.paths.bars
+      ? uPlot.paths.bars({ size: [0.82, 10], gap: 1 })
+      : null
+
     for (let i = 0; i < vals.length; i++) {
       const sm = seriesMeta[i] || {}
       const stroke = cssVar(sm.color || defaultTokens[i % defaultTokens.length], '#22d3ee')
-      const showFill = i < 2 && (mode === 'dual' || mode === 'mirrored' || vals.length === 1)
-      seriesOpts.push({
+      const showFill = i < 2 && (mode === 'dual' || isBtop || vals.length === 1)
+      const sOpt = {
         label: sm.label || `Series ${i + 1}`,
         stroke,
-        width: i === 0 || vals.length <= 2 ? 2 : 1.25,
-        fill: showFill ? hexToRgba(stroke, 0.16) : undefined,
+        width: isBtop ? 1 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
+        fill: showFill ? hexToRgba(stroke, isBtop ? 0.85 : 0.16) : undefined,
         points: { show: false },
         value: (_u, raw) => formatUnit(raw, unit),
-      })
+      }
+      if (barPaths && i < 2) {
+        sOpt.paths = barPaths
+      }
+      seriesOpts.push(sOpt)
     }
 
     const height = Number(this.dataset.height) || 220
@@ -172,7 +181,7 @@ class VyChart extends HTMLElement {
     if (unit === '%') {
       yScale.auto = false
       yScale.range = [0, 100]
-    } else if (mode === 'mirrored') {
+    } else if (isBtop) {
       yScale.range = (_u, dataMin, dataMax) => {
         const peak = Math.max(Math.abs(dataMin || 0), Math.abs(dataMax || 0), 1000)
         return [-peak * 1.15, peak * 1.15]
@@ -182,6 +191,22 @@ class VyChart extends HTMLElement {
         const hi = Math.max(dataMax || 0, unit === 'bps' ? 1000 : 1)
         return [0, hi * 1.15]
       }
+    }
+
+    const drawHooks = []
+    if (isBtop) {
+      drawHooks.push((u) => {
+        const y0 = Math.round(u.valToPos(0, 'y', true)) + 0.5
+        const ctx = u.ctx
+        ctx.save()
+        ctx.strokeStyle = cssVar('--border-strong', '#475569')
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(u.bbox.left, y0)
+        ctx.lineTo(u.bbox.left + u.bbox.width, y0)
+        ctx.stroke()
+        ctx.restore()
+      })
     }
 
     const opts = {
@@ -214,6 +239,7 @@ class VyChart extends HTMLElement {
       ],
       series: seriesOpts,
       hooks: {
+        draw: drawHooks,
         setSelect: [
           (u) => {
             if (u.select.width > 2) {
@@ -279,10 +305,11 @@ class VyChart extends HTMLElement {
     if (tsArr.length > 0 && ts <= tsArr[tsArr.length - 1]) return
 
     const mode = this._meta.mode || this.dataset.mode || 'line'
+    const isBtop = mode === 'btop' || mode === 'mirrored'
     tsArr.push(ts)
     for (let s = 1; s < this._data.length; s++) {
       let v = s - 1 < vals.length ? vals[s - 1] : null
-      if (v != null && mode === 'mirrored' && s === 2) {
+      if (v != null && isBtop && s === 2) {
         v = -Math.abs(v)
       }
       this._data[s].push(v)

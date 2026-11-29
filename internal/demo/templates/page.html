@@ -403,9 +403,9 @@
                         width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
                     </svg>
                     <div class="btop-rates mono">
-                      <span class="btop-rate-rx"><span class="btop-dir-rx">RX</span> {{.RXLabel}}</span>
-                      {{if .ErrorNote}}<a class="btop-fault interface-warning" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{end}}
                       <span class="btop-rate-tx"><span class="btop-dir-tx">TX</span> {{.TXLabel}}</span>
+                      {{if .ErrorNote}}<a class="btop-fault interface-warning" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{end}}
+                      <span class="btop-rate-rx"><span class="btop-dir-rx">RX</span> {{.RXLabel}}</span>
                     </div>
                   </div>
                   {{else if .ErrorNote}}<a class="btop-fault interface-warning mono" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{else}}<span class="muted">—</span>{{end}}
@@ -463,9 +463,9 @@
                         width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
                     </svg>
                     <div class="btop-rates mono">
-                      <span class="btop-rate-rx"><span class="btop-dir-rx">RX</span> {{.RXLabel}}</span>
-                      {{if .ErrorNote}}<a class="btop-fault interface-warning" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{end}}
                       <span class="btop-rate-tx"><span class="btop-dir-tx">TX</span> {{.TXLabel}}</span>
+                      {{if .ErrorNote}}<a class="btop-fault interface-warning" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{end}}
+                      <span class="btop-rate-rx"><span class="btop-dir-rx">RX</span> {{.RXLabel}}</span>
                     </div>
                   </div>
                   {{else if .ErrorNote}}<a class="btop-fault interface-warning mono" href="{{.CountersHref}}">{{.ErrorNote}}</a>{{else}}<span class="muted">—</span>{{end}}

@@ -608,7 +608,7 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 			continue
 		}
 		last := (ser.head - 1 + s.capacity) % s.capacity
-		metrics["iface:"+name] = []float64{ser.rxBps[last], ser.txBps[last]}
+		metrics["iface:"+name] = []float64{ser.txBps[last], ser.rxBps[last]}
 	}
 	if s.hasCPU {
 		vals := make([]float64, 0, 1+len(s.curCores))
@@ -693,14 +693,14 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Metric:    metric,
 			Range:     rangeID,
 			Unit:      "bps",
-			Mode:      "dual",
+			Mode:      "btop",
 			WindowSec: windowSec,
 			Series: []ColumnarMeta{
-				{Label: "RX", Color: "--chart-1"},
-				{Label: "TX", Color: "--chart-2"},
+				{Label: "TX", Color: "--chart-6"},
+				{Label: "RX", Color: "--chart-15"},
 			},
 			Timestamps: tsOut,
-			Values:     [][]float64{rxOut, txOut},
+			Values:     [][]float64{txOut, rxOut},
 		}, true
 
 	case metric == "sys:cpu":

@@ -902,11 +902,11 @@ kbd {
   width: 16px;
   margin-right: 5px;
   vertical-align: middle;
-  border-top: 3px solid var(--chart-1);
+  border-top: 3px solid var(--chart-15);
 }
 
 .legend-dot.tx {
-  border-top: 3px dashed var(--chart-2);
+  border-top: 3px dashed var(--chart-6);
 }
 
 .chart {
@@ -935,11 +935,11 @@ kbd {
 }
 
 .chart-rx {
-  stroke: var(--chart-1);
+  stroke: var(--chart-15);
 }
 
 .chart-tx {
-  stroke: var(--chart-2);
+  stroke: var(--chart-6);
   stroke-dasharray: 6 4;
 }
 
@@ -2200,11 +2200,11 @@ footer {
 }
 
 .btop-rx {
-  fill: var(--chart-1);
+  fill: var(--chart-15);
 }
 
 .btop-tx {
-  fill: var(--chart-2);
+  fill: var(--chart-6);
 }
 
 .btop-rates {
@@ -2230,13 +2230,13 @@ footer {
 }
 
 .btop-dir-rx {
-  color: var(--accent);
+  color: var(--chart-15);
   font-size: 10px;
   font-weight: 700;
 }
 
 .btop-dir-tx {
-  color: var(--chart-2);
+  color: var(--chart-6);
   font-size: 10px;
   font-weight: 700;
 }

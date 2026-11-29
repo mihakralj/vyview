@@ -29,7 +29,7 @@
         <section class="card chart-card" aria-labelledby="chart-title">
           <div class="card-heading chart-heading"><div><h2 id="chart-title">Throughput · WAN {{.WANName}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}live real-time stream{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
           {{if and .Shell.Live (ne .WANName `—`)}}
-          <vy-chart id="overview-wan-chart" data-metric="iface:{{.WANName}}" data-range="{{.RangeID}}" data-mode="dual" data-unit="bps" data-height="230">
+          <vy-chart id="overview-wan-chart" data-metric="iface:{{.WANName}}" data-range="{{.RangeID}}" data-mode="btop" data-unit="bps" data-height="230">
             {{if .Points}}<svg class="chart" viewBox="0 0 800 220" role="img" aria-label="WAN throughput fallback"><path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path></svg>{{else}}<p class="empty">Connecting to live throughput stream…</p>{{end}}
           </vy-chart>
           {{else if .Points}}

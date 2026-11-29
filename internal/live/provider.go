@@ -646,22 +646,22 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 		}
 		page.Series = map[string]*demo.Series{
 			"overview": {
-				Title:  "Throughput · RX above / TX below",
+				Title:  "Throughput · TX above / RX below",
 				Unit:   unit,
 				Max:    niceCeiling(peak),
 				Points: rxS,
 				TX:     txS,
 				Metric: "iface:" + target.Name,
-				Mode:   "mirrored",
+				Mode:   "btop",
 			},
 		}
 	} else {
 		page.Series = map[string]*demo.Series{
 			"overview": {
-				Title:  "Throughput · RX above / TX below",
+				Title:  "Throughput · TX above / RX below",
 				Unit:   "bps",
 				Metric: "iface:" + target.Name,
-				Mode:   "mirrored",
+				Mode:   "btop",
 			},
 		}
 	}
