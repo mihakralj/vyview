@@ -33,6 +33,7 @@ type Provider struct {
 	Probe      *probe.Client
 	Diag       *diag.Collector
 	ConfigRoot fs.FS
+	PodmanSock string
 	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
 	RoutingFn  func(ctx context.Context) (routing.Snapshot, error)
 	ServicesFn func(ctx context.Context) services.Snapshot
@@ -319,7 +320,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/topology":
 		return p.topologyPage(ctx, snap, hasSnap), nil
 	case path == "/services":
-		return p.servicesPage(ctx), nil
+		return p.servicesPage(ctx, snap, hasSnap), nil
 	case path == "/firewall":
 		return p.firewallPage(ctx), nil
 	case path == "/conntrack":
@@ -968,32 +969,73 @@ func (p *Provider) healthPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/health",
 		Title:       "Health & Alerts",
-		Description: "Live threshold checks across interfaces, CPU, memory, thermals, and eMMC wear.",
-		Source:      "Live threshold checks",
+		Description: "Live threshold checks across interfaces, CPU, memory, thermals, eMMC wear, and router security posture.",
+		Source:      "Live threshold & read-only security checks",
 		Sections: []demo.Section{
-			{ID: "active", Title: "Active", Columns: []string{"Observed", "Threshold"}},
+			{ID: "active", Title: "Active alerts", Columns: []string{"Observed", "Threshold"}},
+			{ID: "security", Title: "Security posture", Columns: []string{"Category", "Observed", "Guidance"}},
 		},
 	}
-	if !hasSnap {
-		return page
-	}
-	alerts := activeAlerts(snap)
-	if h, adv := p.store.StorageHealth(); h != nil {
-		if !h.SuperblockAOK || !h.SuperblockBOK {
+	if hasSnap {
+		alerts := activeAlerts(snap)
+		if h, adv := p.store.StorageHealth(); h != nil {
+			if !h.SuperblockAOK || !h.SuperblockBOK {
+				alerts = append(alerts, demo.Record{
+					ID: "ring-sb", Name: "Datastore superblock degraded", Status: "Warning",
+					Detail:  fmt.Sprintf("%s: Superblock A=%v, B=%v.", h.Path, h.SuperblockAOK, h.SuperblockBOK),
+					Related: "/system", Values: []string{"Degraded", "Both OK"},
+				})
+			}
+		} else if adv != "" {
 			alerts = append(alerts, demo.Record{
-				ID: "ring-sb", Name: "Datastore superblock degraded", Status: "Warning",
-				Detail:  fmt.Sprintf("%s: Superblock A=%v, B=%v.", h.Path, h.SuperblockAOK, h.SuperblockBOK),
-				Related: "/system", Values: []string{"Degraded", "Both OK"},
+				ID: "ring-fallback", Name: "Datastore fallback to live-only", Status: "Warning",
+				Detail:  adv,
+				Related: "/system", Values: []string{"Live-only", "Persistent"},
 			})
 		}
-	} else if adv != "" {
-		alerts = append(alerts, demo.Record{
-			ID: "ring-fallback", Name: "Datastore fallback to live-only", Status: "Warning",
-			Detail:  adv,
-			Related: "/system", Values: []string{"Live-only", "Persistent"},
+		page.Sections[0].Records = alerts
+	}
+
+	// Security posture tab (read-only config analysis).
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	secChecks := vyosconfig.AnalyzeSecurity(cfgRoot, false)
+	var passCnt, warnCnt, infoCnt int
+	for _, sc := range secChecks {
+		switch sc.Status {
+		case "Pass":
+			passCnt++
+		case "Warning":
+			warnCnt++
+		default:
+			infoCnt++
+		}
+		guidance := sc.Remediation
+		if guidance == "" {
+			guidance = "OK"
+		}
+		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			ID:      sc.ID,
+			Name:    sc.Name,
+			Status:  sc.Status,
+			Detail:  sc.Detail,
+			Related: sc.Related,
+			Values:  []string{sc.Category, sc.Reading, guidance},
 		})
 	}
-	page.Sections[0].Records = alerts
+	warnStatus := "ok"
+	if warnCnt > 0 {
+		warnStatus = "warning"
+	}
+	page.Summaries = map[string][]demo.KPI{
+		"security": {
+			{Name: "Passed", Value: fmt.Sprintf("%d", passCnt), Detail: "hardening checks passed", Status: "ok"},
+			{Name: "Warnings", Value: fmt.Sprintf("%d", warnCnt), Detail: "recommended actions", Status: warnStatus},
+			{Name: "Informational", Value: fmt.Sprintf("%d", infoCnt), Detail: "optional improvements", Status: "ok"},
+		},
+	}
 	return page
 }
 
@@ -1870,23 +1912,32 @@ func (p *Provider) topologyPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	return page
 }
 
-func (p *Provider) servicesPage(ctx context.Context) demo.Page {
+func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/services",
 		Title:       "Services",
-		Description: "Live NTP synchronization and VyOS router daemon health.",
-		Source:      "chronyc & systemd unit status",
+		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, and IPsec/VRRP.",
+		Source:      "chronyc, systemd, Kea leases, podman.sock & config.boot",
 		Sections: []demo.Section{
-			{ID: "status", Title: "Status", Columns: []string{"Reading", "Detail"}},
+			{ID: "status", Title: "Daemons & NTP", Columns: []string{"Reading", "Detail"}},
+			{ID: "dhcp", Title: "DHCP pools", Columns: []string{"Subnet", "Leases", "Utilization"}},
+			{ID: "containers", Title: "Containers", Columns: []string{"Image", "State", "Network", "Source"}},
+			{ID: "ha", Title: "IPsec & VRRP", Columns: []string{"Type", "Interface / Peer", "Detail"}},
 		},
 	}
 	sSnap := p.loadServicesCached(ctx)
 	var recs []demo.Record
+	activeDaemons := 0
+	ntpOffset := "—"
+	ntpStatus := "unknown"
 	if c := sSnap.Chrony; c != nil {
 		st := "Healthy"
+		ntpStatus = "ok"
 		if c.Stratum == 0 || c.Stratum >= 16 || c.Leap == "Not synchronised" {
 			st = "Warning"
+			ntpStatus = "warning"
 		}
+		ntpOffset = c.FormatOffset()
 		recs = append(recs, demo.Record{
 			ID:      "ntp-chrony",
 			Name:    "NTP (chrony)",
@@ -1898,9 +1949,11 @@ func (p *Provider) servicesPage(ctx context.Context) demo.Page {
 	}
 	for _, u := range sSnap.Units {
 		st := "Healthy"
-		if u.Active == "failed" {
+		if u.Active == "active" {
+			activeDaemons++
+		} else if u.Active == "failed" {
 			st = "Warning"
-		} else if u.Active != "active" {
+		} else {
 			st = "Stopped"
 		}
 		recs = append(recs, demo.Record{
@@ -1913,6 +1966,117 @@ func (p *Provider) servicesPage(ctx context.Context) demo.Page {
 		})
 	}
 	page.Sections[0].Records = recs
+
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	var ifaces []collect.Interface
+	if hasSnap {
+		ifaces = snap.Interfaces.Interfaces
+	}
+
+	// Tab 2: Kea / ISC DHCP pool utilization.
+	pools := services.CollectDHCPPools(p.ConfigRoot, cfgRoot, time.Now().Unix())
+	var dhcpMeters []demo.Meter
+	for i, pool := range pools {
+		id := fmt.Sprintf("dhcp-%d", i)
+		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			ID:      id,
+			Name:    pool.Network,
+			Status:  pool.Status,
+			Detail:  fmt.Sprintf("DHCPv4 pool %s (%s): %d active leases out of %d addresses (%.1f%%).", pool.Network, pool.Subnet, pool.ActiveLeases, pool.Capacity, pool.UtilizationPct),
+			Related: "/clients",
+			Values:  []string{pool.Subnet, fmt.Sprintf("%d / %d", pool.ActiveLeases, pool.Capacity), fmt.Sprintf("%.1f%%", pool.UtilizationPct)},
+		})
+		if pool.Capacity > 0 {
+			dhcpMeters = append(dhcpMeters, demo.Meter{
+				ID:       id,
+				Label:    fmt.Sprintf("%s (%s)", pool.Network, pool.Subnet),
+				Reading:  fmt.Sprintf("%d/%d (%.0f%%)", pool.ActiveLeases, pool.Capacity, pool.UtilizationPct),
+				Value:    pool.ActiveLeases,
+				Capacity: pool.Capacity,
+			})
+		}
+	}
+	if len(dhcpMeters) > 0 {
+		page.Meters = map[string][]demo.Meter{"dhcp": dhcpMeters}
+	}
+
+	// Tab 3: Podman containers.
+	conts := services.CollectContainers(ctx, p.PodmanSock, cfgRoot)
+	for i, ct := range conts {
+		st := "Healthy"
+		switch strings.ToLower(ct.State) {
+		case "running":
+			st = "Running"
+		case "configured":
+			st = "Configured"
+		default:
+			st = "Stopped"
+		}
+		page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
+			ID:      fmt.Sprintf("cont-%d", i),
+			Name:    ct.Name,
+			Status:  st,
+			Detail:  fmt.Sprintf("Container %s (%s): %s via %s.", ct.Name, ct.Image, ct.Status, ct.Source),
+			Related: "/system",
+			Values:  []string{ct.Image, ct.Status, ct.Network, ct.Source},
+		})
+	}
+
+	// Tab 4: VRRP groups & IPsec tunnels.
+	vrrpGroups := services.CollectVRRP(cfgRoot, ifaces)
+	for i, vg := range vrrpGroups {
+		det := fmt.Sprintf("VRRP group %s (VRID %s, priority %s) on %s · VIPs: %s.", vg.Name, vg.VRID, vg.Priority, vg.Interface, strings.Join(vg.Addresses, ", "))
+		rel := "/interfaces"
+		if vg.Interface != "" {
+			rel = "/interfaces/" + vg.Interface
+		}
+		page.Sections[3].Records = append(page.Sections[3].Records, demo.Record{
+			ID:      fmt.Sprintf("vrrp-%d", i),
+			Name:    "VRRP · " + vg.Name,
+			Status:  vg.State,
+			Detail:  det,
+			Related: rel,
+			Values:  []string{"VRRP", vg.Interface, fmt.Sprintf("VRID %s · %s", vg.VRID, strings.Join(vg.Addresses, ", "))},
+		})
+	}
+	ipsecPeers := services.CollectIPsec(cfgRoot, ifaces)
+	for i, ip := range ipsecPeers {
+		target := ip.BindIface
+		if target == "" {
+			target = ip.LocalAddress
+		}
+		if target == "" {
+			target = "—"
+		}
+		det := ip.Description
+		if det == "" {
+			det = fmt.Sprintf("IPsec peer %s (auth %s, local %s, bind %s). Secrets redacted.", ip.Name, ip.AuthMode, ip.LocalAddress, target)
+		}
+		rel := "/interfaces"
+		if ip.BindIface != "" {
+			rel = "/interfaces/" + ip.BindIface
+		}
+		page.Sections[3].Records = append(page.Sections[3].Records, demo.Record{
+			ID:      fmt.Sprintf("ipsec-%d", i),
+			Name:    "IPsec · " + ip.Name,
+			Status:  ip.State,
+			Detail:  det,
+			Related: rel,
+			Values:  []string{"IPsec", target, ip.AuthMode},
+		})
+	}
+
+	page.Summaries = map[string][]demo.KPI{
+		"status": {
+			{Name: "Active daemons", Value: fmt.Sprintf("%d", activeDaemons), Detail: fmt.Sprintf("%d tracked units", len(sSnap.Units)), Status: "ok"},
+			{Name: "NTP offset", Value: ntpOffset, Detail: "chrony tracking", Status: ntpStatus},
+			{Name: "DHCP pools", Value: fmt.Sprintf("%d", len(pools)), Detail: "configured subnets", Status: "ok"},
+			{Name: "Containers / HA", Value: fmt.Sprintf("%d / %d", len(conts), len(vrrpGroups)+len(ipsecPeers)), Detail: "Podman · VRRP & IPsec", Status: "ok"},
+		},
+	}
 	return page
 }
 
@@ -2030,15 +2194,25 @@ func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.Mo
 }
 
 func (p *Provider) firewallPage(ctx context.Context) demo.Page {
-	if nft, ok := p.loadNftCached(ctx); ok && (len(nft.Rules) > 0 || len(nft.Flowtables) > 0) {
-		page := demo.Page{
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+
+	nft, hasNft := p.loadNftCached(ctx)
+	useLiveNft := hasNft && (len(nft.Rules) > 0 || len(nft.Flowtables) > 0)
+
+	var page demo.Page
+	if useLiveNft {
+		page = demo.Page{
 			Path:        "/firewall",
 			Title:       "Firewall",
-			Description: "Live nftables rule counters and hardware flowtables from vyview-probe.",
-			Source:      "nftables JSON via vyview-probe (CAP_NET_ADMIN)",
+			Description: "Live nftables rule counters, zone policy matrix, flowtables, and read-only security checks.",
+			Source:      "nftables JSON via vyview-probe & /config/config.boot",
 			Sections: []demo.Section{
 				{ID: "chains", Title: "Chains & rules", Columns: []string{"Table / Chain", "Match", "Verdict", "Packets", "Bytes"}},
 				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Family / Table", "Offload", "Devices"}},
+				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
 			},
 		}
 		for i, r := range nft.Rules {
@@ -2071,49 +2245,191 @@ func (p *Provider) firewallPage(ctx context.Context) demo.Page {
 				Values:  []string{ft.Family + "/" + ft.Table, mode, strings.Join(ft.Devices, ", ")},
 			})
 		}
-		return page
+	} else {
+		page = demo.Page{
+			Path:        "/firewall",
+			Title:       "Firewall",
+			Description: "Configured VyOS firewall chains, zone policy matrix, flowtables, and security checks.",
+			Source:      "/config/config.boot (firewall stanza)",
+			Sections: []demo.Section{
+				{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
+				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Offload", "Interfaces"}},
+				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
+			},
+		}
+		if cfgRoot != nil {
+			rules, tables, _ := vyosconfig.ExtractFirewall(cfgRoot)
+			for i, r := range rules {
+				det := r.Description
+				if det == "" {
+					det = fmt.Sprintf("%s %s rule %s (%s).", r.Family, r.Chain, r.RuleID, r.Match)
+				}
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID:      fmt.Sprintf("fw-%d", i),
+					Name:    "Rule " + r.RuleID,
+					Status:  strings.ToUpper(r.Action[:min(1, len(r.Action))]) + r.Action[min(1, len(r.Action)):],
+					Detail:  det,
+					Related: "/dataplane",
+					Values:  []string{r.Family, r.Chain, r.Match, r.Action},
+				})
+			}
+			for _, ft := range tables {
+				page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+					ID:      "ft-" + ft.Name,
+					Name:    "Flowtable " + ft.Name,
+					Status:  "Active",
+					Detail:  fmt.Sprintf("Firewall flowtable %s with %s offload across %s.", ft.Name, ft.Offload, strings.Join(ft.Interfaces, ", ")),
+					Related: "/dataplane",
+					Values:  []string{ft.Offload, strings.Join(ft.Interfaces, ", ")},
+				})
+			}
+		}
 	}
 
-	page := demo.Page{
-		Path:        "/firewall",
-		Title:       "Firewall",
-		Description: "Configured VyOS firewall chains and flowtables (start vyview-probe for live nftables packet/byte counters).",
-		Source:      "/config/config.boot (firewall stanza)",
-		Sections: []demo.Section{
-			{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
-			{ID: "flowtables", Title: "Flowtables", Columns: []string{"Offload", "Interfaces"}},
+	// Populate interactive Zone Policy Matrix from VyOS `firewall zone` definitions
+	// (or base input/forward/output chains when zones aren't configured).
+	zones, baseChains := vyosconfig.ExtractZones(cfgRoot)
+	populateLiveZoneMatrix(&page, zones, baseChains)
+
+	// Populate Tab 3: Security check ("Is my firewall safe?").
+	secChecks := vyosconfig.AnalyzeSecurity(cfgRoot, useLiveNft)
+	var passCnt, warnCnt, infoCnt int
+	for _, sc := range secChecks {
+		switch sc.Status {
+		case "Pass":
+			passCnt++
+		case "Warning":
+			warnCnt++
+		default:
+			infoCnt++
+		}
+		rem := sc.Remediation
+		if rem == "" {
+			rem = "OK"
+		}
+		page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
+			ID:      sc.ID,
+			Name:    sc.Name,
+			Status:  sc.Status,
+			Detail:  sc.Detail,
+			Related: sc.Related,
+			Values:  []string{sc.Category, sc.Reading, rem},
+		})
+	}
+	warnSt := "ok"
+	if warnCnt > 0 {
+		warnSt = "warning"
+	}
+	zoneCountLabel := fmt.Sprintf("%d", len(zones))
+	zoneSub := "explicit VyOS zones"
+	if len(zones) == 0 && len(baseChains) > 0 {
+		zoneCountLabel = fmt.Sprintf("%d chains", len(baseChains))
+		zoneSub = "base filter hooks"
+	}
+	page.Summaries = map[string][]demo.KPI{
+		"security": {
+			{Name: "Passed", Value: fmt.Sprintf("%d", passCnt), Detail: "hardening checks passed", Status: "ok"},
+			{Name: "Warnings", Value: fmt.Sprintf("%d", warnCnt), Detail: "recommended fixes", Status: warnSt},
+			{Name: "Informational", Value: fmt.Sprintf("%d", infoCnt), Detail: "optional hardening", Status: "ok"},
+			{Name: "Policy scope", Value: zoneCountLabel, Detail: zoneSub, Status: "ok"},
 		},
 	}
-	cfg, ok := p.loadConfigCached()
-	if !ok {
-		return page
-	}
-	rules, tables, _ := vyosconfig.ExtractFirewall(cfg.Root)
-	for i, r := range rules {
-		det := r.Description
-		if det == "" {
-			det = fmt.Sprintf("%s %s rule %s (%s).", r.Family, r.Chain, r.RuleID, r.Match)
-		}
-		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-			ID:      fmt.Sprintf("fw-%d", i),
-			Name:    "Rule " + r.RuleID,
-			Status:  strings.ToUpper(r.Action[:min(1, len(r.Action))]) + r.Action[min(1, len(r.Action)):],
-			Detail:  det,
-			Related: "/dataplane",
-			Values:  []string{r.Family, r.Chain, r.Match, r.Action},
-		})
-	}
-	for _, ft := range tables {
-		page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
-			ID:      "ft-" + ft.Name,
-			Name:    "Flowtable " + ft.Name,
-			Status:  "Active",
-			Detail:  fmt.Sprintf("Firewall flowtable %s with %s offload across %s.", ft.Name, ft.Offload, strings.Join(ft.Interfaces, ", ")),
-			Related: "/dataplane",
-			Values:  []string{ft.Offload, strings.Join(ft.Interfaces, ", ")},
-		})
-	}
 	return page
+}
+
+func populateLiveZoneMatrix(page *demo.Page, zones []vyosconfig.FirewallZone, baseChains []vyosconfig.BaseChainPolicy) {
+	if len(zones) > 0 {
+		for _, z := range zones {
+			page.ZoneNames = append(page.ZoneNames, z.Name)
+		}
+		for _, dst := range zones {
+			byFrom := make(map[string]vyosconfig.ZoneFromPolicy, len(dst.From))
+			for _, fp := range dst.From {
+				byFrom[fp.FromZone] = fp
+			}
+			for _, src := range zones {
+				if src.Name == dst.Name {
+					continue
+				}
+				pol := demo.ZonePolicy{From: src.Name, To: dst.Name, Action: dst.DefaultAction}
+				if fp, ok := byFrom[src.Name]; ok {
+					pol.Action = fp.Action
+					// Match any existing rule records belonging to the referenced named chain.
+					for _, rec := range page.Sections[0].Records {
+						chainCol := ""
+						if len(rec.Values) > 0 {
+							chainCol = rec.Values[0]
+							if len(rec.Values) > 1 && !strings.Contains(chainCol, "·") {
+								chainCol = rec.Values[1]
+							}
+						}
+						if (fp.IPv4Chain != "" && strings.Contains(chainCol, fp.IPv4Chain)) ||
+							(fp.IPv6Chain != "" && strings.Contains(chainCol, fp.IPv6Chain)) {
+							pol.RuleIDs = append(pol.RuleIDs, rec.ID)
+						}
+					}
+					if len(pol.RuleIDs) == 0 && fp.RuleCount > 0 {
+						// Synthesize IDs solely to preserve the "+N" exception badge count.
+						for i := 0; i <= fp.RuleCount; i++ {
+							pol.RuleIDs = append(pol.RuleIDs, fmt.Sprintf("z-%s-%s-%d", src.Name, dst.Name, i))
+						}
+					}
+				}
+				page.ZonePolicies = append(page.ZonePolicies, pol)
+			}
+		}
+		return
+	}
+
+	// Non-zone VyOS routers: derive a compact directional matrix from base input/forward/output filters.
+	if len(baseChains) == 0 {
+		return
+	}
+	page.ZoneNames = []string{"External", "Forwarded", "LOCAL"}
+	actionFor := func(bc vyosconfig.BaseChainPolicy) string {
+		act := bc.DefaultAction
+		if bc.RuleCount > 0 && ((bc.AcceptRules > 0 && (act == "drop" || act == "reject")) || (bc.DropRules > 0 && act == "accept")) {
+			return "mixed"
+		}
+		return act
+	}
+	matchHookIDs := func(hook string) []string {
+		var ids []string
+		upperHook := strings.ToUpper(hook)
+		for _, rec := range page.Sections[0].Records {
+			hay := strings.ToUpper(strings.Join(rec.Values, " "))
+			if strings.Contains(hay, upperHook) {
+				ids = append(ids, rec.ID)
+			}
+		}
+		return ids
+	}
+	seen := map[string]bool{}
+	for _, bc := range baseChains {
+		switch bc.Hook {
+		case "input":
+			if !seen["input"] {
+				seen["input"] = true
+				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
+					From: "External", To: "LOCAL", Action: actionFor(bc), RuleIDs: matchHookIDs("input"),
+				})
+			}
+		case "forward":
+			if !seen["forward"] {
+				seen["forward"] = true
+				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
+					From: "External", To: "Forwarded", Action: actionFor(bc), RuleIDs: matchHookIDs("forward"),
+				})
+			}
+		case "output":
+			if !seen["output"] {
+				seen["output"] = true
+				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
+					From: "LOCAL", To: "External", Action: actionFor(bc), RuleIDs: matchHookIDs("output"),
+				})
+			}
+		}
+	}
 }
 
 func (p *Provider) conntrackPage(ctx context.Context) demo.Page {

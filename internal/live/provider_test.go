@@ -420,3 +420,136 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveFirewallMatrixSecurityAndServicesDepth(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-sec"}, collect.InterfaceSnapshot{
+		Interfaces: []collect.Interface{
+			{Index: 2, Name: "eth4", Kind: "Ethernet", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, Addresses: []collect.Address{{CIDR: "192.168.10.1/24", Scope: "IPv4"}}},
+			{Index: 3, Name: "vti0", Kind: "IPsec", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true},
+		},
+	})
+
+	prov := NewProvider(store)
+	prov.PodmanSock = "/nonexistent/podman.sock"
+	prov.ConfigRoot = fstest.MapFS{
+		"config/config.boot": {Data: []byte(`firewall {
+  ipv4 {
+    name LAN-TO-WAN {
+      default-action "accept"
+      rule 10 {
+        action "drop"
+      }
+    }
+  }
+  zone WAN {
+    default-action "drop"
+    from LAN {
+      firewall {
+        name "LAN-TO-WAN"
+      }
+    }
+  }
+  zone LAN {
+    default-action "drop"
+  }
+  zone LOCAL {
+    local-zone
+    default-action "drop"
+  }
+}
+service {
+  ssh {
+    disable-password-authentication
+    listen-address "192.168.10.1"
+  }
+  dhcp-server {
+    shared-network-name LAN {
+      subnet 192.168.10.0/24 {
+        range 0 {
+          start "192.168.10.100"
+          stop "192.168.10.199"
+        }
+      }
+    }
+  }
+}
+container {
+  name pihole {
+    image "pihole/pihole:latest"
+    network "lan-net"
+  }
+}
+high-availability {
+  vrrp {
+    group LAN-GW {
+      interface "eth4"
+      vrid "10"
+      priority "200"
+      address "192.168.10.1/24"
+    }
+  }
+}
+vpn {
+  ipsec {
+    site-to-site {
+      peer 198.51.100.10 {
+        authentication {
+          mode "pre-shared-secret"
+          pre-shared-secret "DO-NOT-LEAK"
+        }
+        vti {
+          bind "vti0"
+        }
+      }
+    }
+  }
+}
+`)},
+		"run/kea/dhcp4-leases.csv": {Data: []byte("address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state\n192.168.10.101,aa:bb:cc:dd:ee:01,,3600,4102444800,1,0,0,laptop,0\n")},
+	}
+	prov.ServicesFn = func(_ context.Context) services.Snapshot {
+		return services.Snapshot{
+			Chrony: &services.ChronyStatus{Reference: "216.239.35.8", Stratum: 2, OffsetMs: 0.12, Leap: "Normal"},
+			Units:  []services.UnitStatus{{Unit: "kea-dhcp4-server.service", DisplayName: "Kea DHCPv4", Active: "active", SubState: "running"}},
+		}
+	}
+
+	handler, err := demo.HandlerWithProvider(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		path   string
+		want   []string
+		forbid []string
+	}{
+		{"/firewall", []string{"WAN", "LAN", "LOCAL", "mixed"}, nil},
+		{"/firewall?tab=security", []string{"Router input protection", "Forwarding &amp; zone segmentation", "SSH management access", "Pass"}, nil},
+		{"/health?tab=security", []string{"Security posture", "Router input protection", "Pass"}, nil},
+		{"/services", []string{"Kea DHCPv4", "DHCP pools", "Containers / HA"}, nil},
+		{"/services?tab=dhcp", []string{"192.168.10.0/24", "1 / 100", "1.0%"}, nil},
+		{"/services?tab=containers", []string{"pihole", "pihole/pihole:latest", "lan-net"}, nil},
+		{"/services?tab=ha", []string{"VRRP · LAN-GW", "MASTER", "IPsec · 198.51.100.10", "vti0"}, []string{"DO-NOT-LEAK"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", tc.path, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("GET %s: missing %q", tc.path, w)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(body, f) {
+					t.Errorf("GET %s: leaked forbidden %q", tc.path, f)
+				}
+			}
+		})
+	}
+}
