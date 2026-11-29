@@ -249,7 +249,7 @@ func (r Record) matches(query string) bool {
 type RecordView struct {
 	Record
 	Href, SparkPath, UnderlayLink, CountersHref string
-	RXBars, TXBars                              []SparkBar
+	TXLine, TXArea, RXLine, RXArea              string
 }
 
 type InterfaceGroupView struct {
@@ -500,8 +500,8 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			if page.Path == "/interfaces" && record.Related != "" {
 				countersHref = link(record.Related, "tab", "counters")
 			}
-			rxBars, txBars := btopBars(record.Spark, record.SparkTX)
-			v.Records = append(v.Records, RecordView{Record: record, Href: href, SparkPath: sparkline(record.Spark), UnderlayLink: underlayLink, CountersHref: countersHref, RXBars: rxBars, TXBars: txBars})
+			txLine, txArea, rxLine, rxArea := btopLines(record.Spark, record.SparkTX)
+			v.Records = append(v.Records, RecordView{Record: record, Href: href, SparkPath: sparkline(record.Spark), UnderlayLink: underlayLink, CountersHref: countersHref, TXLine: txLine, TXArea: txArea, RXLine: rxLine, RXArea: rxArea})
 		}
 	}
 	if page.Path == "/interfaces" && v.ViewMode == "hierarchy" {

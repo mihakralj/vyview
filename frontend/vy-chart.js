@@ -153,10 +153,6 @@ class VyChart extends HTMLElement {
       },
     ]
 
-    const barPaths = isBtop && uPlot.paths && uPlot.paths.bars
-      ? uPlot.paths.bars({ size: [0.82, 10], gap: 1 })
-      : null
-
     for (let i = 0; i < vals.length; i++) {
       const sm = seriesMeta[i] || {}
       const stroke = cssVar(sm.color || defaultTokens[i % defaultTokens.length], '#22d3ee')
@@ -164,13 +160,10 @@ class VyChart extends HTMLElement {
       const sOpt = {
         label: sm.label || `Series ${i + 1}`,
         stroke,
-        width: isBtop ? 1 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
-        fill: showFill ? hexToRgba(stroke, isBtop ? 0.85 : 0.16) : undefined,
+        width: isBtop ? 1.75 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
+        fill: showFill ? hexToRgba(stroke, isBtop ? 0.22 : 0.16) : undefined,
         points: { show: false },
         value: (_u, raw) => formatUnit(raw, unit),
-      }
-      if (barPaths && i < 2) {
-        sOpt.paths = barPaths
       }
       seriesOpts.push(sOpt)
     }

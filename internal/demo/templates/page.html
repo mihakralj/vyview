@@ -392,15 +392,15 @@
                 </td>
                 <td class="mono" data-column="1">{{index .Values 1}}</td>
                 <td data-column="2">{{index .Values 2}}</td>
-                <td class="tp-cell{{if .RXBars}} tp-cell-active{{end}}" data-column="3">
-                  {{if .RXBars}}
+                <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}" data-column="3">
+                  {{if .TXLine}}
                   <div class="btop-tp">
-                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} example 1-hour trend">
+                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} {{if $.Shell.Live}}throughput trend{{else}}example 1-hour trend{{end}}">
                       <line class="btop-centerline" x1="0" y1="20" x2="120" y2="20" vector-effect="non-scaling-stroke"></line>
-                      {{range .RXBars}}<rect class="btop-rx" x="{{printf `%.1f` .X}}" y="{{printf `%.1f` .Y}}"
-                        width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
-                      {{range .TXBars}}<rect class="btop-tx" x="{{printf `%.1f` .X}}" y="{{printf `%.1f` .Y}}"
-                        width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
+                      <path class="btop-tx-area" d="{{.TXArea}}"></path>
+                      <path class="btop-tx-line" d="{{.TXLine}}" vector-effect="non-scaling-stroke"></path>
+                      <path class="btop-rx-area" d="{{.RXArea}}"></path>
+                      <path class="btop-rx-line" d="{{.RXLine}}" vector-effect="non-scaling-stroke"></path>
                     </svg>
                     <div class="btop-rates mono">
                       <span class="btop-rate-tx"><span class="btop-dir-tx">TX</span> {{.TXLabel}}</span>
@@ -452,15 +452,15 @@
                 </td>
                 <td class="mono" data-column="1">{{index .Values 1}}</td>
                 <td data-column="2">{{index .Values 2}}</td>
-                <td class="tp-cell{{if .RXBars}} tp-cell-active{{end}}" data-column="3">
-                  {{if .RXBars}}
+                <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}" data-column="3">
+                  {{if .TXLine}}
                   <div class="btop-tp">
-                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} example 1-hour trend">
+                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} {{if $.Shell.Live}}throughput trend{{else}}example 1-hour trend{{end}}">
                       <line class="btop-centerline" x1="0" y1="20" x2="120" y2="20" vector-effect="non-scaling-stroke"></line>
-                      {{range .RXBars}}<rect class="btop-rx" x="{{printf `%.1f` .X}}" y="{{printf `%.1f` .Y}}"
-                        width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
-                      {{range .TXBars}}<rect class="btop-tx" x="{{printf `%.1f` .X}}" y="{{printf `%.1f` .Y}}"
-                        width="{{printf `%.1f` .Width}}" height="{{printf `%.1f` .Height}}"></rect>{{end}}
+                      <path class="btop-tx-area" d="{{.TXArea}}"></path>
+                      <path class="btop-tx-line" d="{{.TXLine}}" vector-effect="non-scaling-stroke"></path>
+                      <path class="btop-rx-area" d="{{.RXArea}}"></path>
+                      <path class="btop-rx-line" d="{{.RXLine}}" vector-effect="non-scaling-stroke"></path>
                     </svg>
                     <div class="btop-rates mono">
                       <span class="btop-rate-tx"><span class="btop-dir-tx">TX</span> {{.TXLabel}}</span>

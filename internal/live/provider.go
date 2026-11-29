@@ -1498,7 +1498,6 @@ func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
 				Unit:   "entries",
 				Max:    maxB,
 				Points: jSnap.Buckets,
-				Bars:   true,
 			},
 		}
 	}

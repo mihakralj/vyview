@@ -31,13 +31,13 @@ test('queue heatmap follows range and filters without widening the mobile page',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
-test('journal histogram draws the selected range as seven bars', async ({ page }) => {
+test('journal trend draws a line that updates for the selected range', async ({ page }) => {
   await page.goto('/logs')
-  const bars = page.locator('.chart-bar')
-  await expect(bars).toHaveCount(7)
-  const height = await bars.nth(1).getAttribute('height')
+  const line = page.locator('.detail-chart .chart-rx')
+  await expect(line).toHaveCount(1)
+  const path24h = await line.getAttribute('d')
   await page.getByRole('navigation', { name: 'Chart range' }).getByRole('link', { name: '1h' }).click()
-  await expect(bars).toHaveCount(7)
-  await expect(bars.nth(1)).not.toHaveAttribute('height', height)
+  await expect(line).toHaveCount(1)
+  await expect(line).not.toHaveAttribute('d', path24h)
   await expect(page.getByRole('button', { name: 'Play fixture' })).toBeVisible()
 })

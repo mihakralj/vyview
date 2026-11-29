@@ -2199,12 +2199,28 @@ footer {
   stroke-width: 1;
 }
 
-.btop-rx {
-  fill: var(--chart-15);
+.btop-rx-line {
+  fill: none;
+  stroke: var(--chart-15);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
 }
 
-.btop-tx {
+.btop-rx-area {
+  fill: var(--chart-15);
+  fill-opacity: 0.22;
+}
+
+.btop-tx-line {
+  fill: none;
+  stroke: var(--chart-6);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.btop-tx-area {
   fill: var(--chart-6);
+  fill-opacity: 0.22;
 }
 
 .btop-rates {

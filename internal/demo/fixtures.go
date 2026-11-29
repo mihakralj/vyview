@@ -68,7 +68,6 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			}}
 		case path == "/logs":
 			page.Series = map[string]*Series{"journal": newSeries("Journal entries per bucket", "entries", rangeID, []int{1, 4, 3, 5, 2, 3, 2, 12, 9})}
-			page.Series["journal"].Bars = true
 		case path == "/vpn/wireguard":
 			page.Series = map[string]*Series{"peers": newSeries("Phone peer handshake age", "min", rangeID, []int{1, 2, 3, 4, 5, 6, 7, 9, 12})}
 		case path == "/qos":
