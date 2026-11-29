@@ -181,38 +181,38 @@ func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.O
 		if snap.Interfaces.DefaultRoute != nil && snap.Interfaces.DefaultRoute.Gateway != "" {
 			o.WANGateway = snap.Interfaces.DefaultRoute.Gateway
 		}
+	}
 
-		// Build live WAN throughput chart from persisted T2 / RAM ring store.
-		rawPts := p.store.InterfaceSeriesRange(wan.Name, rangeID, 12)
-		if len(rawPts) >= 2 {
-			maxBps := 0.0
-			for _, pt := range rawPts {
-				maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
-			}
-			useKbps := maxBps < 1_000_000
-			scale := 1_000_000.0
-			o.ChartUnit = "Mb/s"
-			if useKbps {
-				scale = 1_000.0
-				o.ChartUnit = "kb/s"
-			}
-			pts := make([]demo.Point, len(rawPts))
-			peak := 0
-			for i, pt := range rawPts {
-				rxV := int(math.Round(pt.RxBps / scale))
-				txV := int(math.Round(pt.TxBps / scale))
-				pts[i] = demo.Point{Label: pt.Label, RX: rxV, TX: txV}
-				o.PeakRX = max(o.PeakRX, rxV)
-				o.PeakTX = max(o.PeakTX, txV)
-				peak = max(peak, rxV, txV)
-			}
-			ceil := niceCeiling(peak)
-			o.Points = pts
-			o.ChartMax = ceil
-			o.AxisLabels = axisLabels(ceil)
-			o.RXPath = demo.ChartPathWithMax(pts, true, ceil)
-			o.TXPath = demo.ChartPathWithMax(pts, false, ceil)
+	// Build live aggregate throughput chart (sum across all physical interfaces) from persisted T2 / RAM ring store.
+	rawPts := p.store.InterfaceSeriesRange("all", rangeID, 12)
+	if len(rawPts) >= 2 {
+		maxBps := 0.0
+		for _, pt := range rawPts {
+			maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
 		}
+		useKbps := maxBps < 1_000_000
+		scale := 1_000_000.0
+		o.ChartUnit = "Mb/s"
+		if useKbps {
+			scale = 1_000.0
+			o.ChartUnit = "kb/s"
+		}
+		pts := make([]demo.Point, len(rawPts))
+		peak := 0
+		for i, pt := range rawPts {
+			rxV := int(math.Round(pt.RxBps / scale))
+			txV := int(math.Round(pt.TxBps / scale))
+			pts[i] = demo.Point{Label: pt.Label, RX: rxV, TX: txV}
+			o.PeakRX = max(o.PeakRX, rxV)
+			o.PeakTX = max(o.PeakTX, txV)
+			peak = max(peak, rxV, txV)
+		}
+		ceil := niceCeiling(peak)
+		o.Points = pts
+		o.ChartMax = ceil
+		o.AxisLabels = axisLabels(ceil)
+		o.RXPath = demo.ChartPathWithMax(pts, true, ceil)
+		o.TXPath = demo.ChartPathWithMax(pts, false, ceil)
 	}
 
 	// Top links summary (non-kernel, non-loopback, up to 6 links).

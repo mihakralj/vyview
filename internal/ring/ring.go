@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -95,7 +96,8 @@ type Store struct {
 	curCPU   float64
 	curCores []float64
 
-	ifaces map[string]*ifaceSeries
+	ifaces     map[string]*ifaceSeries
+	totalIface *ifaceSeries
 
 	latestSys   system.Snapshot
 	latestNet   collect.InterfaceSnapshot
@@ -158,7 +160,8 @@ func NewStore(capacity int) *Store {
 		tempMaxC:    make([]float64, capacity),
 		powerInputW: make([]float64, capacity),
 		ifaces:      make(map[string]*ifaceSeries),
-		minuteAcc:  make(map[string]*bucketAcc),
+		totalIface:  newIfaceSeries(capacity),
+		minuteAcc:   make(map[string]*bucketAcc),
 	}
 }
 
@@ -306,6 +309,10 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 	}
 
 	// Per-interface counter delta recording.
+	totalSet := totalInterfaceSet(netSnap)
+	var sumRxBps, sumTxBps, sumRxPps, sumTxPps float64
+	var sumRxErr, sumTxErr, sumRxDrop, sumTxDrop uint64
+	var hasTotalDelta bool
 	for _, iface := range netSnap.Interfaces {
 		if !iface.HasStats {
 			continue
@@ -327,12 +334,17 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				rxD := safeDelta(iface.Counters.RxDropped, ser.lastRaw.RxDropped)
 				txD := safeDelta(iface.Counters.TxDropped, ser.lastRaw.TxDropped)
 
+				rxBps := float64(rxB) * 8.0 / dt
+				txBps := float64(txB) * 8.0 / dt
+				rxPps := float64(rxP) / dt
+				txPps := float64(txP) / dt
+
 				p := ser.head
 				ser.timestamps[p] = ts
-				ser.rxBps[p] = float64(rxB) * 8.0 / dt
-				ser.txBps[p] = float64(txB) * 8.0 / dt
-				ser.rxPps[p] = float64(rxP) / dt
-				ser.txPps[p] = float64(txP) / dt
+				ser.rxBps[p] = rxBps
+				ser.txBps[p] = txBps
+				ser.rxPps[p] = rxPps
+				ser.txPps[p] = txPps
 				ser.rxErr[p] = rxE
 				ser.txErr[p] = txE
 				ser.rxDrop[p] = rxD
@@ -341,11 +353,38 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				if ser.count < s.capacity {
 					ser.count++
 				}
+				if totalSet[iface.Name] {
+					sumRxBps += rxBps
+					sumTxBps += txBps
+					sumRxPps += rxPps
+					sumTxPps += txPps
+					sumRxErr += rxE
+					sumTxErr += txE
+					sumRxDrop += rxD
+					sumTxDrop += txD
+					hasTotalDelta = true
+				}
 			}
 		}
 		ser.lastRaw = iface.Counters
 		ser.lastTS = ts
 		ser.hasLast = true
+	}
+	if hasTotalDelta {
+		p := s.totalIface.head
+		s.totalIface.timestamps[p] = ts
+		s.totalIface.rxBps[p] = sumRxBps
+		s.totalIface.txBps[p] = sumTxBps
+		s.totalIface.rxPps[p] = sumRxPps
+		s.totalIface.txPps[p] = sumTxPps
+		s.totalIface.rxErr[p] = sumRxErr
+		s.totalIface.txErr[p] = sumTxErr
+		s.totalIface.rxDrop[p] = sumRxDrop
+		s.totalIface.txDrop[p] = sumTxDrop
+		s.totalIface.head = (s.totalIface.head + 1) % s.capacity
+		if s.totalIface.count < s.capacity {
+			s.totalIface.count++
+		}
 	}
 
 	// Accumulate current sample into active 60 s T2 rollup bucket when persistence is attached.
@@ -381,6 +420,10 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				addAcc(s.minuteAcc, "iface:"+iface.Name+":rx_bps", ser.rxBps[lastIdx])
 				addAcc(s.minuteAcc, "iface:"+iface.Name+":tx_bps", ser.txBps[lastIdx])
 			}
+		}
+		if hasTotalDelta {
+			addAcc(s.minuteAcc, "iface:all:rx_bps", sumRxBps)
+			addAcc(s.minuteAcc, "iface:all:tx_bps", sumTxBps)
 		}
 	}
 	s.mu.Unlock()
@@ -460,14 +503,20 @@ func (s *Store) InterfaceSpark(name string, buckets int) (rx []int, tx []int) {
 }
 
 // InterfaceSeries returns downsampled labeled RX/TX points for overview or detail charts.
+// Passing name == "all" returns the aggregate sum across all physical interfaces.
 func (s *Store) InterfaceSeries(name string, buckets int) []SeriesPoint {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if buckets < 2 {
 		return nil
 	}
-	ser, ok := s.ifaces[name]
-	if !ok || ser.count < 2 {
+	var ser *ifaceSeries
+	if name == "all" {
+		ser = s.totalIface
+	} else {
+		ser = s.ifaces[name]
+	}
+	if ser == nil || ser.count < 2 {
 		return nil
 	}
 	n := buckets
@@ -499,29 +548,49 @@ func (s *Store) InterfaceSeries(name string, buckets int) []SeriesPoint {
 // InterfaceSeriesRange returns downsampled labeled RX/TX points for the selected
 // rangeID ("1h", "6h", "24h", "7d"), seamlessly consulting persistent T2 history
 // when available and falling back to the in-RAM ring.
+// Passing name == "all" aggregates all physical interfaces without double-counting.
 func (s *Store) InterfaceSeriesRange(name, rangeID string, buckets int) []SeriesPoint {
 	s.mu.RLock()
 	rf := s.persist
+	var physNames []string
+	if name == "all" {
+		physNames = totalInterfaceNames(s.latestNet)
+	}
 	s.mu.RUnlock()
 
 	if rf != nil && buckets >= 2 {
 		dur := rangeDuration(rangeID)
 		now := time.Now().UTC()
-		rxKey := "iface:" + name + ":rx_bps"
-		txKey := "iface:" + name + ":tx_bps"
-		persisted := rf.ReadRange([]string{rxKey, txKey}, now.Add(-dur), now, buckets)
-		rxPts := persisted[rxKey]
-		txPts := persisted[txKey]
-		if len(rxPts) >= 2 && len(rxPts) == len(txPts) {
-			pts := make([]SeriesPoint, len(rxPts))
-			for i := range rxPts {
-				label := "Now"
-				if i < len(rxPts)-1 {
-					label = formatAgo(now.Sub(rxPts[i].Timestamp))
+		if name == "all" {
+			tsP, rxP, txP := readPersistedTotal(rf, physNames, now.Add(-dur), now, buckets)
+			if len(tsP) >= 2 {
+				pts := make([]SeriesPoint, len(tsP))
+				for i := range tsP {
+					label := "Now"
+					if i < len(tsP)-1 {
+						label = formatAgo(now.Sub(time.Unix(int64(tsP[i]), 0).UTC()))
+					}
+					pts[i] = SeriesPoint{Label: label, RxBps: rxP[i], TxBps: txP[i]}
 				}
-				pts[i] = SeriesPoint{Label: label, RxBps: rxPts[i].Avg, TxBps: txPts[i].Avg}
+				return pts
 			}
-			return pts
+		} else {
+			rxKey := "iface:" + name + ":rx_bps"
+			txKey := "iface:" + name + ":tx_bps"
+			persisted := rf.ReadRange([]string{rxKey, txKey}, now.Add(-dur), now, buckets)
+			rxPts := persisted[rxKey]
+			txPts := persisted[txKey]
+			if len(rxPts) >= 2 && len(rxPts) == len(txPts) {
+				pts := make([]SeriesPoint, len(rxPts))
+				for i := range rxPts {
+					label := "Now"
+					if i < len(rxPts)-1 {
+						label = formatAgo(now.Sub(rxPts[i].Timestamp))
+					}
+					pts[i] = SeriesPoint{Label: label, RxBps: rxPts[i].Avg, TxBps: txPts[i].Avg}
+				}
+				return pts
+			}
 		}
 	}
 	return s.InterfaceSeries(name, buckets)
@@ -602,13 +671,17 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	if !s.hasSnapshot {
 		return TickPayload{}, false
 	}
-	metrics := make(map[string][]float64, len(s.ifaces)+3)
+	metrics := make(map[string][]float64, len(s.ifaces)+4)
 	for name, ser := range s.ifaces {
 		if ser.count == 0 {
 			continue
 		}
 		last := (ser.head - 1 + s.capacity) % s.capacity
 		metrics["iface:"+name] = []float64{ser.txBps[last], ser.rxBps[last]}
+	}
+	if s.totalIface != nil && s.totalIface.count > 0 {
+		last := (s.totalIface.head - 1 + s.capacity) % s.capacity
+		metrics["iface:all"] = []float64{s.totalIface.txBps[last], s.totalIface.rxBps[last]}
 	}
 	if s.hasCPU {
 		vals := make([]float64, 0, 1+len(s.curCores))
@@ -648,9 +721,16 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 	switch {
 	case len(metric) > 6 && metric[:6] == "iface:":
 		name := metric[6:]
-		ser, hasRAM := s.ifaces[name]
+		var ser *ifaceSeries
+		var physNames []string
+		if name == "all" {
+			ser = s.totalIface
+			physNames = totalInterfaceNames(s.latestNet)
+		} else {
+			ser = s.ifaces[name]
+		}
 		var ramTS, ramRX, ramTX []float64
-		if hasRAM && ser.count > 0 {
+		if ser != nil && ser.count > 0 {
 			for i := 0; i < ser.count; i++ {
 				slot := (ser.head - ser.count + i + s.capacity) % s.capacity
 				t := ser.timestamps[slot]
@@ -666,14 +746,18 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 
 		var tsOut, rxOut, txOut []float64
 		if rangeID != "live" && rf != nil {
-			rxKey := "iface:" + name + ":rx_bps"
-			txKey := "iface:" + name + ":tx_bps"
-			persisted := rf.ReadRange([]string{rxKey, txKey}, since, now, 600)
-			rPts, tPts := persisted[rxKey], persisted[txKey]
-			for i := 0; i < len(rPts) && i < len(tPts); i++ {
-				tsOut = append(tsOut, float64(rPts[i].Timestamp.Unix()))
-				rxOut = append(rxOut, rPts[i].Avg)
-				txOut = append(txOut, tPts[i].Avg)
+			if name == "all" {
+				tsOut, rxOut, txOut = readPersistedTotal(rf, physNames, since, now, 600)
+			} else {
+				rxKey := "iface:" + name + ":rx_bps"
+				txKey := "iface:" + name + ":tx_bps"
+				persisted := rf.ReadRange([]string{rxKey, txKey}, since, now, 600)
+				rPts, tPts := persisted[rxKey], persisted[txKey]
+				for i := 0; i < len(rPts) && i < len(tPts); i++ {
+					tsOut = append(tsOut, float64(rPts[i].Timestamp.Unix()))
+					rxOut = append(rxOut, rPts[i].Avg)
+					txOut = append(txOut, tPts[i].Avg)
+				}
 			}
 		}
 		// Append high-res RAM samples newer than persisted history (or all RAM in live mode).
@@ -1044,4 +1128,111 @@ func formatInt(n int) string {
 		n /= 10
 	}
 	return string(digits[i:])
+}
+
+// totalInterfaceSet returns the set of base physical interfaces whose byte counters
+// should be summed for "iface:all" without double-counting VLAN subinterfaces,
+// bridges, bonds, PPPoE, WireGuard/tunnel overlays, loopbacks, or kernel internals.
+func totalInterfaceSet(netSnap collect.InterfaceSnapshot) map[string]bool {
+	set := make(map[string]bool)
+	for _, iface := range netSnap.Interfaces {
+		if !iface.HasStats || iface.KernelInternal || iface.Parent != "" {
+			continue
+		}
+		if iface.Kind == "Ethernet" {
+			set[iface.Name] = true
+		}
+	}
+	if len(set) > 0 {
+		return set
+	}
+	// Fallback for environments with no classified Ethernet NICs (e.g., containers).
+	for _, iface := range netSnap.Interfaces {
+		if !iface.HasStats || iface.KernelInternal || iface.Parent != "" {
+			continue
+		}
+		if iface.Kind == "Loopback" || iface.Kind == "Dummy" || iface.Kind == "Kernel" || iface.Kind == "VRF" {
+			continue
+		}
+		set[iface.Name] = true
+	}
+	return set
+}
+
+func totalInterfaceNames(netSnap collect.InterfaceSnapshot) []string {
+	set := totalInterfaceSet(netSnap)
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// readPersistedTotal reads T2 history for "iface:all", seamlessly summing per-interface
+// persisted series for any historical timestamps recorded before "iface:all" existed.
+func readPersistedTotal(rf *storage.RingFile, physNames []string, since, now time.Time, maxBuckets int) (tsOut, rxOut, txOut []float64) {
+	keys := make([]string, 0, 2+2*len(physNames))
+	keys = append(keys, "iface:all:rx_bps", "iface:all:tx_bps")
+	for _, name := range physNames {
+		keys = append(keys, "iface:"+name+":rx_bps", "iface:"+name+":tx_bps")
+	}
+	persisted := rf.ReadRange(keys, since, now, maxBuckets)
+
+	type aggSlot struct {
+		rx, tx float64
+		hasAll bool
+	}
+	byTS := make(map[int64]*aggSlot)
+	ensure := func(sec int64) *aggSlot {
+		sl, ok := byTS[sec]
+		if !ok {
+			sl = &aggSlot{}
+			byTS[sec] = sl
+		}
+		return sl
+	}
+
+	allRX := persisted["iface:all:rx_bps"]
+	allTX := persisted["iface:all:tx_bps"]
+	for i := 0; i < len(allRX) && i < len(allTX); i++ {
+		sl := ensure(allRX[i].Timestamp.Unix())
+		sl.rx = allRX[i].Avg
+		sl.tx = allTX[i].Avg
+		sl.hasAll = true
+	}
+
+	for _, name := range physNames {
+		rPts := persisted["iface:"+name+":rx_bps"]
+		tPts := persisted["iface:"+name+":tx_bps"]
+		for i := 0; i < len(rPts) && i < len(tPts); i++ {
+			sec := rPts[i].Timestamp.Unix()
+			sl := ensure(sec)
+			if sl.hasAll {
+				continue
+			}
+			sl.rx += rPts[i].Avg
+			sl.tx += tPts[i].Avg
+		}
+	}
+
+	if len(byTS) == 0 {
+		return nil, nil, nil
+	}
+	secs := make([]int64, 0, len(byTS))
+	for sec := range byTS {
+		secs = append(secs, sec)
+	}
+	slices.Sort(secs)
+
+	tsOut = make([]float64, 0, len(secs))
+	rxOut = make([]float64, 0, len(secs))
+	txOut = make([]float64, 0, len(secs))
+	for _, sec := range secs {
+		sl := byTS[sec]
+		tsOut = append(tsOut, float64(sec))
+		rxOut = append(rxOut, sl.rx)
+		txOut = append(txOut, sl.tx)
+	}
+	return capTwoSeries(tsOut, rxOut, txOut, maxBuckets)
 }

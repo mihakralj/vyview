@@ -149,3 +149,48 @@ func TestStorePersistsMinuteRollupsAcrossRestart(t *testing.T) {
 		t.Fatalf("expected >= 2 persisted points after restart, got %d", len(pts))
 	}
 }
+
+func TestTotalInterfacesSumNoDoubleCount(t *testing.T) {
+	store := NewStore(60)
+	t0 := time.Now().UTC().Add(-4 * time.Second)
+
+	snapAt := func(rx0, tx0, rx3, tx3 uint64) collect.InterfaceSnapshot {
+		return collect.InterfaceSnapshot{
+			Interfaces: []collect.Interface{
+				{Name: "eth0", Kind: "Ethernet", HasStats: true, Counters: collect.Counters{RxBytes: rx0, TxBytes: tx0}},
+				{Name: "eth3", Kind: "Ethernet", HasStats: true, Counters: collect.Counters{RxBytes: rx3, TxBytes: tx3}},
+				// VLAN subinterface, bridge, WireGuard overlay, and loopback must NOT double-count physical NICs.
+				{Name: "eth3.10", Kind: "VLAN", Parent: "eth3", HasStats: true, Counters: collect.Counters{RxBytes: rx3, TxBytes: tx3}},
+				{Name: "br0", Kind: "Bridge", HasStats: true, Counters: collect.Counters{RxBytes: rx0 + rx3, TxBytes: tx0 + tx3}},
+				{Name: "wg0", Kind: "WireGuard", HasStats: true, Counters: collect.Counters{RxBytes: rx3 / 2, TxBytes: tx3 / 2}},
+				{Name: "lo", Kind: "Loopback", HasStats: true, Counters: collect.Counters{RxBytes: 999999, TxBytes: 999999}},
+			},
+		}
+	}
+
+	store.Record(t0, system.Snapshot{}, snapAt(0, 0, 0, 0))
+	// +1s: eth0 rx=1000B (8000 bps), tx=2000B (16000 bps); eth3 rx=3000B (24000 bps), tx=4000B (32000 bps)
+	store.Record(t0.Add(1*time.Second), system.Snapshot{}, snapAt(1000, 2000, 3000, 4000))
+	store.Record(t0.Add(2*time.Second), system.Snapshot{}, snapAt(2000, 4000, 6000, 8000))
+
+	tick, ok := store.LatestTick()
+	if !ok {
+		t.Fatal("expected LatestTick")
+	}
+	got, ok := tick.Metrics["iface:all"]
+	if !ok || len(got) != 2 {
+		t.Fatalf("expected iface:all in LatestTick, got %#v", tick.Metrics["iface:all"])
+	}
+	// Order is [TX, RX]: TX = 16000 + 32000 = 48000 bps, RX = 8000 + 24000 = 32000 bps.
+	if got[0] != 48000 || got[1] != 32000 {
+		t.Fatalf("iface:all tick mismatch: got TX=%v RX=%v, want TX=48000 RX=32000", got[0], got[1])
+	}
+
+	col, ok := store.QueryColumnar("iface:all", "live")
+	if !ok || col.Mode != "btop" || len(col.Timestamps) != 2 || len(col.Values) != 2 {
+		t.Fatalf("unexpected QueryColumnar(iface:all): ok=%v %#v", ok, col)
+	}
+	if col.Values[0][1] != 48000 || col.Values[1][1] != 32000 {
+		t.Fatalf("iface:all columnar mismatch: got TX=%v RX=%v, want TX=48000 RX=32000", col.Values[0][1], col.Values[1][1])
+	}
+}
