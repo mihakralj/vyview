@@ -82,3 +82,47 @@ func TestRingFilePersistenceWrapAndRecovery(t *testing.T) {
 		t.Fatalf("expected newest slot avg=9000, got %.2f", last.Avg)
 	}
 }
+
+func TestMultiTierRollupsT3T4(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "multi.ring")
+	rf, err := Open(Options{Path: path, Profile: ProfileLean, T2Slots: 16, T3Slots: 32, T4Slots: 16, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	// Write 65 minutes of T2 slots across 2 hours -> flushes >= 12 T3 (5m) slots and >= 2 T4 (1h) slots on Close.
+	base := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	for m := 0; m < 65; m++ {
+		ts := base.Add(time.Duration(m) * time.Minute)
+		if err := rf.WriteT2Slot(ts.Unix(), map[string]Aggregate{
+			"iface:all:rx_bps": {Min: 100, Avg: float32(1000 + m*10), Max: float32(2000 + m*10), P95: float32(1900 + m*10), Valid: true},
+		}); err != nil {
+			t.Fatalf("WriteT2Slot(%d): %v", m, err)
+		}
+	}
+	if err := rf.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	rf2, err := Open(Options{Path: path, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer rf2.Close()
+
+	h := rf2.Health()
+	if h.T3SlotsWritten < 12 || h.T4SlotsWritten < 2 {
+		t.Fatalf("expected T3>=12 and T4>=2 written, got T3=%d T4=%d", h.T3SlotsWritten, h.T4SlotsWritten)
+	}
+
+	// Query 30d window (>14d -> reads T3 5m slots) and 120d window (>90d -> reads T4 1h slots).
+	r30 := rf2.ReadRange([]string{"iface:all:rx_bps"}, base.Add(-29*24*time.Hour), base.Add(2*time.Hour), 100)
+	if len(r30["iface:all:rx_bps"]) < 12 {
+		t.Fatalf("expected >= 12 T3 points in 30d query, got %d", len(r30["iface:all:rx_bps"]))
+	}
+	r120 := rf2.ReadRange([]string{"iface:all:rx_bps"}, base.Add(-119*24*time.Hour), base.Add(2*time.Hour), 100)
+	if len(r120["iface:all:rx_bps"]) < 2 {
+		t.Fatalf("expected >= 2 T4 points in 120d query, got %d", len(r120["iface:all:rx_bps"]))
+	}
+}

@@ -548,13 +548,31 @@ vy-chart {
   display: inline-block;
 }
 
-.vy-chart-reset {
+.vy-chart-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vy-chart-reset,
+.vy-chart-export {
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
-  padding: 2px 8px;
+  padding: 2px 7px;
   font-size: 11px;
+  font-family: var(--font-mono);
+  text-decoration: none;
   cursor: pointer;
+}
+
+.vy-chart-export {
+  color: var(--text-muted);
+}
+
+.vy-chart-export:hover {
+  color: var(--text);
+  border-color: var(--accent);
 }
 
 .vy-chart-reset:hover {

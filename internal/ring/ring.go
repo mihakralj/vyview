@@ -948,6 +948,10 @@ func rangeDuration(rangeID string) time.Duration {
 		return 24 * time.Hour
 	case "7d":
 		return 7 * 24 * time.Hour
+	case "30d":
+		return 30 * 24 * time.Hour
+	case "90d":
+		return 90 * 24 * time.Hour
 	default:
 		return time.Hour
 	}

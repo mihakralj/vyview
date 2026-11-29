@@ -133,3 +133,33 @@ func TestConntrackTalkerAggregation(t *testing.T) {
 		t.Fatalf("unexpected second talker: %+v", ct.Talkers[1])
 	}
 }
+
+func TestDataplaneParsers(t *testing.T) {
+	infoJSON := []byte(`{"info":{"driver-version":"ask 2.1.0","ucode-family":210,"ucode-major":10,"ucode-minor":1,"ucode-patch":0,"capabilities":95,"num-fman":1,"num-flows":124,"max-flows":262144,"policy-epoch":46,"unresolved-flows":2,"fallback":{"admission-gate":5,"policy-fenced":1,"unsupported-proto":3,"unsupported-action":0,"neigh-unresolved":2,"port-unengaged":0,"max-flows":0,"hw-error":0}}}`)
+	info := ParseASK2InfoJSON(infoJSON)
+	if info == nil || info.DriverVersion != "ask 2.1.0" || info.UcodeVersion != "210.10.1.0" || info.NumFlows != 124 || info.Fallbacks.AdmissionGate != 5 || info.Fallbacks.UnsupportedProto != 3 {
+		t.Fatalf("unexpected ASK2 info: %+v", info)
+	}
+
+	muramJSON := []byte(`{"muram":{"total-bytes":86016,"free-bytes":26996,"flow-table-bytes":59020}}`)
+	tot, free, flowB, ok := ParseASK2MURAMJSON(muramJSON)
+	if !ok || tot != 86016 || free != 26996 || flowB != 59020 {
+		t.Fatalf("unexpected MURAM parse: ok=%v tot=%d free=%d flow=%d", ok, tot, free, flowB)
+	}
+
+	ethS := "NIC statistics:\n bpool [CPU 0]: 1121\n bpool [CPU 1]: 1280\n bpool [TOTAL]: 4961\n rx dma error: 0\n rx frame physical error: 1\n congestion time (ms): 12\n entered congestion: 2\n congested (0/1): 0\n"
+	ps, ok := ParseEthtoolDPAAStats("eth3", ethS)
+	if !ok || ps.BPoolTotal != 4961 || len(ps.BPoolPerCPU) != 2 || ps.EnteredCongestion != 2 || ps.RxPhysErr != 1 {
+		t.Fatalf("unexpected DPAA port stats: ok=%v %+v", ok, ps)
+	}
+
+	wgfp := ParseWGFPStats("touch=2 pool_failed=0 xmit_ok=420 xmit_fail=1 rx_ern=0 threaded=1 tx_batch=32")
+	if wgfp == nil || wgfp.XmitOK != 420 || wgfp.XmitFail != 1 || !wgfp.Threaded || wgfp.TxBatch != 32 {
+		t.Fatalf("unexpected WGFP stats: %+v", wgfp)
+	}
+
+	caam := ParseProcCryptoCAAM("driver : pkcs1(rsa-caam,sha256)\ndriver : authenc-hmac-sha256-cbc-aes-caam-qi\n")
+	if caam == nil || !caam.Available || caam.DriverCount != 2 || caam.QICount != 1 {
+		t.Fatalf("unexpected CAAM info: %+v", caam)
+	}
+}

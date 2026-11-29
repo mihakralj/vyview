@@ -116,10 +116,10 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				rangeID = "24h"
 			}
 		}
-		if rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" {
+		if rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d" {
 			return "", nil, "unknown range", nil
 		}
-		if !meta.Live && rangeID == "live" {
+		if !meta.Live && (rangeID == "live" || rangeID == "30d" || rangeID == "90d") {
 			return "", nil, "unknown range", nil
 		}
 		scenario := q.Get("scenario")
@@ -239,7 +239,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if rangeID == "" {
 			rangeID = "live"
 		}
-		if metric == "" || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d") {
+		if metric == "" || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
 			http.Error(w, "invalid series parameters", http.StatusBadRequest)
 			return
 		}
@@ -251,6 +251,89 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(data)
+	})
+
+	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
+		sp, ok := provider.(SeriesProvider)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		metric := strings.TrimSpace(q.Get("metric"))
+		rangeID := q.Get("range")
+		if rangeID == "" {
+			rangeID = "live"
+		}
+		format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+		if format == "" {
+			format = "csv"
+		}
+		if metric == "" || (format != "csv" && format != "json") ||
+			(rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+			http.Error(w, "invalid export parameters", http.StatusBadRequest)
+			return
+		}
+		data, found := sp.QuerySeries(r.Context(), metric, rangeID)
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		safeName := strings.NewReplacer(":", "-", "/", "-", " ", "_").Replace(metric)
+		w.Header().Set("Cache-Control", "no-store")
+		if format == "json" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.json"`, safeName, rangeID))
+			_ = json.NewEncoder(w).Encode(data)
+			return
+		}
+		// Marshal-roundtrip to a generic columnar shape so demo stays decoupled from ring package.
+		raw, err := json.Marshal(data)
+		if err != nil {
+			http.Error(w, "export error", http.StatusInternalServerError)
+			return
+		}
+		var col struct {
+			Unit       string `json:"unit"`
+			Series     []struct {
+				Label string `json:"label"`
+			} `json:"series"`
+			Timestamps []float64   `json:"timestamps"`
+			Values     [][]float64 `json:"values"`
+		}
+		if err := json.Unmarshal(raw, &col); err != nil {
+			http.Error(w, "export error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.csv"`, safeName, rangeID))
+		var hdr strings.Builder
+		hdr.WriteString("timestamp_utc")
+		for i, s := range col.Series {
+			lbl := s.Label
+			if lbl == "" {
+				lbl = fmt.Sprintf("series_%d", i+1)
+			}
+			if col.Unit != "" {
+				lbl += "_" + col.Unit
+			}
+			hdr.WriteByte(',')
+			hdr.WriteString(strings.NewReplacer(",", "_", "\n", "", "\r", "").Replace(lbl))
+		}
+		hdr.WriteByte('\n')
+		_, _ = w.Write([]byte(hdr.String()))
+		for i, ts := range col.Timestamps {
+			var line strings.Builder
+			line.WriteString(time.UnixMilli(int64(ts * 1000)).UTC().Format(time.RFC3339))
+			for s := range col.Values {
+				line.WriteByte(',')
+				if i < len(col.Values[s]) {
+					fmt.Fprintf(&line, "%.4g", col.Values[s][i])
+				}
+			}
+			line.WriteByte('\n')
+			_, _ = w.Write([]byte(line.String()))
+		}
 	})
 
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {

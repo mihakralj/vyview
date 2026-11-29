@@ -198,13 +198,23 @@ func TestLiveSSEPatchStream(t *testing.T) {
 		t.Fatalf("expected SSE patch + tick events containing eth0, got: %q", body[:min(len(body), 400)])
 	}
 
-	// Verify /api/series returns native uPlot columnar JSON for individual and aggregate interfaces.
+	// Verify /api/series and /api/export (CSV & JSON) including 30d/90d ranges.
 	for _, metric := range []string{"iface:eth0", "iface:all"} {
 		serRec := httptest.NewRecorder()
 		handler.ServeHTTP(serRec, httptest.NewRequest("GET", "/api/series?metric="+metric+"&range=live", nil))
 		if serRec.Code != http.StatusOK || !strings.Contains(serRec.Body.String(), `"metric":"`+metric+`"`) || !strings.Contains(serRec.Body.String(), `"unit":"bps"`) || !strings.Contains(serRec.Body.String(), `"mode":"btop"`) {
 			t.Fatalf("unexpected /api/series(%s) response: %d %s", metric, serRec.Code, serRec.Body.String())
 		}
+	}
+	csvRec := httptest.NewRecorder()
+	handler.ServeHTTP(csvRec, httptest.NewRequest("GET", "/api/export?metric=iface:all&range=30d&format=csv", nil))
+	if csvRec.Code != http.StatusOK || !strings.Contains(csvRec.Header().Get("Content-Type"), "text/csv") || !strings.Contains(csvRec.Body.String(), "timestamp_utc,TX_bps,RX_bps") {
+		t.Fatalf("unexpected CSV export: %d %q %s", csvRec.Code, csvRec.Header().Get("Content-Type"), csvRec.Body.String())
+	}
+	jsonRec := httptest.NewRecorder()
+	handler.ServeHTTP(jsonRec, httptest.NewRequest("GET", "/api/export?metric=iface:all&range=90d&format=json", nil))
+	if jsonRec.Code != http.StatusOK || !strings.Contains(jsonRec.Header().Get("Content-Type"), "application/json") || !strings.Contains(jsonRec.Body.String(), `"range":"90d"`) {
+		t.Fatalf("unexpected JSON export: %d %s", jsonRec.Code, jsonRec.Body.String())
 	}
 }
 

@@ -29,6 +29,7 @@ var (
 	EthtoolPath    = "/usr/sbin/ethtool"
 	UnixChkpwdPath = "/usr/sbin/unix_chkpwd"
 	PingPath       = "/usr/bin/ping"
+	YnlPath        = "/usr/local/bin/ynl"
 )
 
 // RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
@@ -102,6 +103,27 @@ func RunEthtoolModule(ctx context.Context, iface string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid interface name %q", iface)
 	}
 	return runAllowlisted(ctx, EthtoolPath, []string{"-m", iface})
+}
+
+// RunEthtoolStats executes read-only `ethtool -S <iface>` after strict interface name validation.
+func RunEthtoolStats(ctx context.Context, iface string) ([]byte, error) {
+	if !isSafeIfaceName(iface) {
+		return nil, fmt.Errorf("invalid interface name %q", iface)
+	}
+	return runAllowlisted(ctx, EthtoolPath, []string{"-S", iface})
+}
+
+// RunYnlAsk executes strictly allowlisted read-only ASK2 Generic Netlink queries
+// (`get-info`, `get-muram`, `dump-flows`). Mutating operations are never permitted.
+func RunYnlAsk(ctx context.Context, op string) ([]byte, error) {
+	switch op {
+	case "get-info", "get-muram":
+		return runAllowlisted(ctx, YnlPath, []string{"--family", "ask", "--do", op, "--output-json"})
+	case "dump-flows":
+		return runAllowlisted(ctx, YnlPath, []string{"--family", "ask", "--dump", op, "--output-json"})
+	default:
+		return nil, fmt.Errorf("disallowed ynl ask operation %q", op)
+	}
 }
 
 // RunPing executes read-only `ping -n -c <count> -W 1 -i 0.2 <ip>` after strictly

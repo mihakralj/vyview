@@ -120,6 +120,8 @@ class VyChart extends HTMLElement {
     header.className = 'vy-chart-bar'
     const readout = document.createElement('div')
     readout.className = 'vy-chart-readout mono'
+    const actions = document.createElement('span')
+    actions.className = 'vy-chart-actions'
     const resetBtn = document.createElement('button')
     resetBtn.type = 'button'
     resetBtn.className = 'vy-chart-reset'
@@ -130,7 +132,20 @@ class VyChart extends HTMLElement {
       resetBtn.hidden = true
       if (this._uplot && this._data) this._uplot.setData(this._data, true)
     })
-    header.append(readout, resetBtn)
+    actions.append(resetBtn)
+    const expMetric = this.dataset.metric || ''
+    const expRange = this.dataset.range || 'live'
+    if (expMetric) {
+      for (const fmt of ['csv', 'json']) {
+        const a = document.createElement('a')
+        a.className = 'vy-chart-export'
+        a.href = `/api/export?metric=${encodeURIComponent(expMetric)}&range=${encodeURIComponent(expRange)}&format=${fmt}`
+        a.textContent = fmt.toUpperCase()
+        a.title = `Export ${expMetric} (${expRange}) as ${fmt.toUpperCase()}`
+        actions.append(a)
+      }
+    }
+    header.append(readout, actions)
 
     const host = document.createElement('div')
     host.className = 'vy-chart-canvas'

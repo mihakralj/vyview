@@ -64,6 +64,9 @@ type Provider struct {
 	wgCache          probe.WGSnapshot
 	wgCachedAt       time.Time
 	hasWGCache       bool
+	dpCache          probe.DataplaneSnapshot
+	dpCachedAt       time.Time
+	hasDPCache       bool
 	modCache         map[string]cachedModule
 }
 
@@ -153,10 +156,12 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo.Overview, error) {
 	ranges := []demo.RangeOption{
 		{ID: "live", Label: "Live (5m)", Selected: rangeID == "live"},
-		{ID: "1h", Label: "Last hour", Selected: rangeID == "1h"},
-		{ID: "6h", Label: "Last 6 hours", Selected: rangeID == "6h"},
-		{ID: "24h", Label: "Last 24 hours", Selected: rangeID == "24h"},
-		{ID: "7d", Label: "Last 7 days", Selected: rangeID == "7d"},
+		{ID: "1h", Label: "1h", Selected: rangeID == "1h"},
+		{ID: "6h", Label: "6h", Selected: rangeID == "6h"},
+		{ID: "24h", Label: "24h", Selected: rangeID == "24h"},
+		{ID: "7d", Label: "7d", Selected: rangeID == "7d"},
+		{ID: "30d", Label: "30d", Selected: rangeID == "30d"},
+		{ID: "90d", Label: "90d", Selected: rangeID == "90d"},
 	}
 	rangeLabel := "Live (5m)"
 	for _, r := range ranges {
@@ -923,8 +928,15 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 			st = "Warning"
 		}
 		sbStr := fmt.Sprintf("SB A %s · SB B %s · gen %d", okLabel(h.SuperblockAOK), okLabel(h.SuperblockBOK), h.Generation)
-		det := fmt.Sprintf("%s · %d/%d series · %d/%d T2 slots · %d torn · %s written",
-			sbStr, h.SeriesCount, h.SeriesCap, h.T2SlotsWritten, h.T2Capacity, h.TornSlots, formatBytes(h.HostWriteBytes))
+		tierStr := fmt.Sprintf("T2 %d/%d", h.T2SlotsWritten, h.T2Capacity)
+		if h.T3Capacity > 0 {
+			tierStr += fmt.Sprintf(" · T3 %d/%d", h.T3SlotsWritten, h.T3Capacity)
+		}
+		if h.T4Capacity > 0 {
+			tierStr += fmt.Sprintf(" · T4 %d/%d", h.T4SlotsWritten, h.T4Capacity)
+		}
+		det := fmt.Sprintf("%s · %d/%d series · %s · %d torn · %s written",
+			sbStr, h.SeriesCount, h.SeriesCap, tierStr, h.TornSlots, formatBytes(h.HostWriteBytes))
 		storRecords = append(storRecords, demo.Record{
 			ID:     "vyview-ring",
 			Name:   "Datastore (vyview.ring)",
@@ -2588,22 +2600,222 @@ func (p *Provider) wireguardPage(ctx context.Context) demo.Page {
 	return page
 }
 
+func (p *Provider) loadDataplaneCached(ctx context.Context) (probe.DataplaneSnapshot, bool) {
+	if p.Probe == nil {
+		return probe.DataplaneSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.hasDPCache && time.Since(p.dpCachedAt) < 5*time.Second {
+		s := p.dpCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.Dataplane(ctx)
+	if err != nil {
+		return probe.DataplaneSnapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.dpCache = s
+	p.dpCachedAt = time.Now()
+	p.hasDPCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
 func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/dataplane",
 		Title:       "Dataplane & Offload",
-		Description: "Live hardware/flowtable offload share, configured flowtables, and conntrack occupancy.",
-		Source:      "vyview-probe & /config/config.boot",
+		Description: "Live hardware offload telemetry (NXP LS1046A ASK2, FMan MURAM, BMan buffer pools, CAAM-QI crypto, and nftables flowtables).",
+		Source:      "vyview-probe (ynl ask, ethtool -S, conntrack) & /config/config.boot",
 		Sections: []demo.Section{
-			{ID: "offload", Title: "Offload", Columns: []string{"Mode / Reading", "Detail"}},
+			{ID: "offload", Title: "Acceleration & offload", Columns: []string{"Mode / Reading", "Detail"}},
+			{ID: "bman", Title: "FMan / BMan ports", Columns: []string{"BMan free", "Per-CPU pools", "Congestion", "FMan errors"}},
+			{ID: "fallbacks", Title: "Offload fallbacks", Columns: []string{"Count", "Explanation"}},
 		},
 	}
 	var recs []demo.Record
 	var meters []demo.Meter
+	var kpis []demo.KPI
 
+	dp, hasDP := p.loadDataplaneCached(ctx)
+
+	// 1. NXP LS1046A ASK2 Generic Netlink engine + FMan MURAM.
+	if hasDP && dp.ASK2 != nil {
+		a := dp.ASK2
+		kpis = append(kpis, demo.KPI{
+			Name:   "ASK2 engine",
+			Value:  fmt.Sprintf("%s flows", formatCount(a.NumFlows)),
+			Detail: fmt.Sprintf("%s · ucode %s · max %s", a.DriverVersion, a.UcodeVersion, formatCount(a.MaxFlows)),
+			Status: "ok",
+		})
+		recs = append(recs, demo.Record{
+			ID:      "ask2-engine",
+			Name:    "ASK2 Hardware Offload (" + a.DriverVersion + ")",
+			Status:  "Active",
+			Detail:  fmt.Sprintf("FMan ucode %s (%d FMan, capabilities 0x%x, policy epoch %d, %d unresolved flows).", a.UcodeVersion, a.NumFMan, a.Capabilities, a.PolicyEpoch, a.UnresolvedFlows),
+			Related: "/conntrack",
+			Values:  []string{fmt.Sprintf("%s / %s flows", formatCount(a.NumFlows), formatCount(a.MaxFlows)), fmt.Sprintf("ucode %s · epoch %d", a.UcodeVersion, a.PolicyEpoch)},
+		})
+
+		if a.MURAMTotal > 0 {
+			used := a.MURAMTotal - a.MURAMFree
+			usedPct := 100.0 * float64(used) / float64(a.MURAMTotal)
+			st := "Active"
+			kpiSt := "ok"
+			if usedPct >= 85 {
+				st = "Warning"
+				kpiSt = "warning"
+			}
+			kpis = append(kpis, demo.KPI{
+				Name:   "FMan MURAM",
+				Value:  fmt.Sprintf("%.1f%%", usedPct),
+				Detail: fmt.Sprintf("%s free of %s", formatBytes(a.MURAMFree), formatBytes(a.MURAMTotal)),
+				Status: kpiSt,
+			})
+			recs = append(recs, demo.Record{
+				ID:      "ask2-muram",
+				Name:    "FMan MURAM",
+				Status:  st,
+				Detail:  fmt.Sprintf("FMan internal MURAM: %s flow table, %s free out of %s total (%.1f%% used).", formatBytes(a.MURAMFlowBytes), formatBytes(a.MURAMFree), formatBytes(a.MURAMTotal), usedPct),
+				Related: "/dataplane",
+				Values:  []string{fmt.Sprintf("%.1f%% used", usedPct), fmt.Sprintf("%s flow table · %s free", formatBytes(a.MURAMFlowBytes), formatBytes(a.MURAMFree))},
+			})
+			meters = append(meters, demo.Meter{
+				ID:       "ask2-muram",
+				Label:    "FMan MURAM used",
+				Reading:  fmt.Sprintf("%s / %s (%.1f%%)", formatBytes(used), formatBytes(a.MURAMTotal), usedPct),
+				Value:    int(used),
+				Capacity: int(a.MURAMTotal),
+			})
+		}
+
+		// Tab 3: ASK2 why-not-offloaded fallback counters.
+		fb := a.Fallbacks
+		for _, item := range []struct {
+			id, name, desc string
+			val            uint64
+		}{
+			{"fb-adm", "Admission gate", "Flows waiting for admission packet threshold before hardware offload.", fb.AdmissionGate},
+			{"fb-pol", "Policy fenced", "Flows skipped while firewall/routing policy epoch updates.", fb.PolicyFenced},
+			{"fb-proto", "Unsupported protocol", "Non-TCP/UDP or non-offloadable L4 protocols handled in software.", fb.UnsupportedProto},
+			{"fb-act", "Unsupported action", "Flows requiring software NAT/ALG/helper or unsupported nftables action.", fb.UnsupportedAction},
+			{"fb-neigh", "Neighbor unresolved", "Flows awaiting ARP/NDP L2 neighbor resolution before programming FMan.", fb.NeighUnresolved},
+			{"fb-port", "Port unengaged", "Flows traversing interfaces not engaged in ASK2 hardware acceleration.", fb.PortUnengaged},
+			{"fb-max", "Max flow capacity", "Flows rejected because ASK2 hardware flow table reached capacity.", fb.MaxFlows},
+			{"fb-hw", "Hardware error", "Flows that failed FMan/CDX hardware programming.", fb.HWError},
+		} {
+			st := "OK"
+			if item.val > 0 && (item.id == "fb-hw" || item.id == "fb-max") {
+				st = "Warning"
+			} else if item.val > 0 {
+				st = "Observed"
+			}
+			page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
+				ID:      item.id,
+				Name:    item.name,
+				Status:  st,
+				Detail:  item.desc,
+				Related: "/conntrack",
+				Values:  []string{formatCount(item.val), item.desc},
+			})
+		}
+	}
+
+	// 2. DPAA BMan buffer pools & QMan congestion (Tab 2 + KPI).
+	if hasDP && len(dp.Ports) > 0 {
+		var totalBPool uint64
+		var congestedPorts int
+		for _, ps := range dp.Ports {
+			totalBPool += ps.BPoolTotal
+			if ps.Congested {
+				congestedPorts++
+			}
+			cpuParts := make([]string, len(ps.BPoolPerCPU))
+			for i, v := range ps.BPoolPerCPU {
+				cpuParts[i] = fmt.Sprintf("C%d:%d", i, v)
+			}
+			cpuStr := strings.Join(cpuParts, " ")
+			if cpuStr == "" {
+				cpuStr = "—"
+			}
+			congStr := "Clear"
+			st := "Healthy"
+			if ps.Congested {
+				congStr = fmt.Sprintf("CONGESTED (%d ms)", ps.CongestionMS)
+				st = "Warning"
+			} else if ps.EnteredCongestion > 0 {
+				congStr = fmt.Sprintf("%d events (%d ms)", ps.EnteredCongestion, ps.CongestionMS)
+			}
+			errTotal := ps.RxDMAErr + ps.RxPhysErr + ps.RxSizeErr + ps.RxHdrErr
+			errStr := "0"
+			if errTotal > 0 {
+				errStr = fmt.Sprintf("%d (dma:%d phys:%d size:%d hdr:%d)", errTotal, ps.RxDMAErr, ps.RxPhysErr, ps.RxSizeErr, ps.RxHdrErr)
+				st = "Warning"
+			}
+			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+				ID:      "bman-" + ps.Port,
+				Name:    ps.Port,
+				Status:  st,
+				Detail:  fmt.Sprintf("DPAA FMan/BMan port %s: %s free buffers (%s), congestion %s, FMan RX errors %s.", ps.Port, formatCount(ps.BPoolTotal), cpuStr, congStr, errStr),
+				Related: "/interfaces/" + ps.Port,
+				Values:  []string{formatCount(ps.BPoolTotal), cpuStr, congStr, errStr},
+			})
+		}
+		bpSt := "ok"
+		if congestedPorts > 0 {
+			bpSt = "warning"
+		}
+		kpis = append(kpis, demo.KPI{
+			Name:   "BMan buffer pools",
+			Value:  formatCount(totalBPool),
+			Detail: fmt.Sprintf("across %d DPAA ports · %d congested", len(dp.Ports), congestedPorts),
+			Status: bpSt,
+		})
+	}
+
+	// 3. DPAA WireGuard Fast-Path & CAAM-QI Hardware Crypto.
+	if hasDP && dp.WGFP != nil {
+		w := dp.WGFP
+		st := "Active"
+		if w.XmitFail > 0 || w.PoolFailed > 0 {
+			st = "Warning"
+		}
+		mode := "Direct"
+		if w.Threaded {
+			mode = fmt.Sprintf("Threaded · batch %d", w.TxBatch)
+		}
+		recs = append(recs, demo.Record{
+			ID:      "dpaa-wgfp",
+			Name:    "WireGuard DPAA fast-path (dpaa_wgfp)",
+			Status:  st,
+			Detail:  fmt.Sprintf("Hardware-assisted WireGuard TX/RX path (%s): %s TX ok, %d TX fail, %d pool fail, %d RX ERN.", mode, formatCount(w.XmitOK), w.XmitFail, w.PoolFailed, w.RxERN),
+			Related: "/vpn/wireguard",
+			Values:  []string{fmt.Sprintf("%s TX ok", formatCount(w.XmitOK)), fmt.Sprintf("%s · %d fail", mode, w.XmitFail+w.PoolFailed)},
+		})
+	}
+	if hasDP && dp.CAAM != nil && dp.CAAM.Available {
+		recs = append(recs, demo.Record{
+			ID:      "caam-crypto",
+			Name:    "NXP CAAM-QI Hardware Crypto",
+			Status:  "Active",
+			Detail:  fmt.Sprintf("%d kernel CAAM crypto drivers registered (%d Queue Interface / QI hardware offload pipelines for IPsec/TLS/AEAD).", dp.CAAM.DriverCount, dp.CAAM.QICount),
+			Related: "/services?tab=ha",
+			Values:  []string{fmt.Sprintf("%d QI pipelines", dp.CAAM.QICount), fmt.Sprintf("%d total CAAM drivers", dp.CAAM.DriverCount)},
+		})
+	}
+
+	// 4. Conntrack offload share, nftables flowtables, and conntrack occupancy (works on all routers including x86_64).
 	if ct, ok := p.loadConntrackCached(ctx); ok && ct.Total > 0 {
 		offPct := 100.0 * float64(ct.Offloaded) / float64(ct.Total)
 		swPct := 100.0 - offPct
+		kpis = append(kpis, demo.KPI{
+			Name:   "Offloaded flows",
+			Value:  fmt.Sprintf("%.1f%%", offPct),
+			Detail: fmt.Sprintf("%d HW · %d FT · %d SW", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload, ct.Software),
+			Status: "ok",
+		})
 		recs = append(recs,
 			demo.Record{
 				ID: "hardware", Name: "Offloaded flows", Status: "Active",
@@ -2653,6 +2865,9 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 	page.Sections[0].Records = recs
 	if len(meters) > 0 {
 		page.Meters = map[string][]demo.Meter{"offload": meters}
+	}
+	if len(kpis) > 0 {
+		page.Summaries = map[string][]demo.KPI{"offload": kpis}
 	}
 	return page
 }

@@ -569,7 +569,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	}
 	rangeChoices := []string{"1h", "6h", "24h", "7d"}
 	if shared.Live {
-		rangeChoices = []string{"live", "1h", "6h", "24h", "7d"}
+		rangeChoices = []string{"live", "1h", "6h", "24h", "7d", "30d", "90d"}
 	}
 	if series := page.Series[v.TabID]; series != nil && ((series.Max > 0 && len(series.Points) > 1) || (shared.Live && series.Metric != "")) {
 		chart := &SeriesView{Series: *series, Range: rangeID}

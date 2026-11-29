@@ -131,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, ParseEthtoolModule(iface, string(raw)))
 	})
+	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, CollectDataplane(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/auth", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Username string `json:"username"`
@@ -272,6 +275,12 @@ func (c *Client) WireGuard(ctx context.Context) (WGSnapshot, error) {
 func (c *Client) Module(ctx context.Context, iface string) (ModuleInfo, error) {
 	var out ModuleInfo
 	err := c.getJSON(ctx, "/v1/module?iface="+url.QueryEscape(iface), &out)
+	return out, err
+}
+
+func (c *Client) Dataplane(ctx context.Context) (DataplaneSnapshot, error) {
+	var out DataplaneSnapshot
+	err := c.getJSON(ctx, "/v1/dataplane", &out)
 	return out, err
 }
 
