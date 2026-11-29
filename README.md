@@ -4,6 +4,27 @@
 
 It is **read-only by construction in the web UI** (no mutating HTTP endpoints, no write collectors, no shell execution, and no VyOS HTTP API key required in on-box mode). Alongside the web GUI, an **opt-in MCP interface** lets AI assistants answer operational questions and apply audit-logged configuration changes exclusively through VyOS's native `set → commit-confirm → save` workflow.
 
+## Installing on VyOS (Mono Gateway ARM64 & x86_64)
+
+On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), run the installer to download the latest release binary (`arm64` or `amd64`), verify its SHA-256 checksum, set up the hardened `vyview-probe` and `vyview` systemd units, wire VyOS Nginx with HTTP/2 + gzip + unbuffered SSE, and register an upgrade-safe boot hook in `/config/scripts/vyos-postconfig-bootup.script`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
+```
+
+Useful options:
+
+```sh
+# Install a specific release tag (or pass --token / GITHUB_TOKEN for private releases)
+curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
+
+# Install from a locally built binary
+sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
+
+# Uninstall (preserves historical vyview.ring by default)
+sudo bash /config/user-data/vyview/install.sh --uninstall
+```
+
 ## Deployment Footprint: Two Files on the Router
 
 `vyview` is designed for embedded ARM64 routers (reference target: **NXP LS1046A "Mono Gateway"**, 4× Cortex-A72, Linux 6.18, VyOS 1.5/rolling) as well as stock `x86_64` VyOS — with **zero external runtime dependencies** (no Node.js, no Python web server, no external database):
