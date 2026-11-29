@@ -2828,10 +2828,20 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 				Related: "/conntrack", Values: []string{fmt.Sprintf("%.1f%%", swPct), fmt.Sprintf("%d flows", ct.Software)},
 			},
 		)
-		meters = append(meters,
-			demo.Meter{ID: "hardware", Label: "Offloaded share", Reading: fmt.Sprintf("%.1f%%", offPct), Value: ct.Offloaded, Capacity: ct.Total},
-			demo.Meter{ID: "software", Label: "Software share", Reading: fmt.Sprintf("%.1f%%", swPct), Value: ct.Software, Capacity: ct.Total},
-		)
+		page.SplitMeters = map[string]*demo.SplitMeter{
+			"offload": {
+				Title:        "Offloaded vs. Software share",
+				LeftID:       "hardware",
+				LeftLabel:    "Offloaded",
+				LeftReading:  fmt.Sprintf("%.1f%%", offPct),
+				LeftDetail:   fmt.Sprintf("%s flows", formatCount(uint64(ct.Offloaded))),
+				RightID:      "software",
+				RightLabel:   "Software",
+				RightReading: fmt.Sprintf("%.1f%%", swPct),
+				RightDetail:  fmt.Sprintf("%s flows", formatCount(uint64(ct.Software))),
+				LeftPct:      offPct,
+			},
+		}
 	}
 	if cfg, ok := p.loadConfigCached(); ok {
 		_, tables, delay := vyosconfig.ExtractFirewall(cfg.Root)

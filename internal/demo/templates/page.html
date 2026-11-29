@@ -205,6 +205,36 @@
         </div>
       </section>
       {{end}}
+      {{with .SplitMeter}}<section class="card analytics split-card" aria-labelledby="split-metric-title">
+        <div class="card-heading">
+          <h2 id="split-metric-title">{{.Title}}</h2><span class="source">{{if $.Shell.Live}}Live{{else}}Fixture{{end}}</span>
+        </div>
+        <div class="split-legend">
+          <div class="split-side split-side-left">
+            <span class="split-swatch split-swatch-left" aria-hidden="true"></span>
+            <a href="{{.LeftHref}}">{{.LeftLabel}}</a>
+            <strong class="mono">{{.LeftReading}}</strong>
+            {{if .LeftDetail}}<span class="muted mono">{{.LeftDetail}}</span>{{end}}
+          </div>
+          <div class="split-side split-side-right">
+            {{if .RightDetail}}<span class="muted mono">{{.RightDetail}}</span>{{end}}
+            <strong class="mono">{{.RightReading}}</strong>
+            <a href="{{.RightHref}}">{{.RightLabel}}</a>
+            <span class="split-swatch split-swatch-right" aria-hidden="true"></span>
+          </div>
+        </div>
+        <svg class="split-bar" viewBox="0 0 1000 36" preserveAspectRatio="none" role="img" aria-label="{{.AriaLabel}}">
+          <rect class="split-left" x="0" y="9" width="{{printf `%.1f` .LeftW}}" height="18"></rect>
+          <rect class="split-right" x="{{printf `%.1f` .LeftW}}" y="9" width="{{printf `%.1f` .RightW}}" height="18"></rect>
+          <line class="split-marker-halo" x1="{{printf `%.1f` .MarkerX}}" y1="4" x2="{{printf `%.1f` .MarkerX}}" y2="32" vector-effect="non-scaling-stroke"></line>
+          <line class="split-marker" x1="{{printf `%.1f` .MarkerX}}" y1="4" x2="{{printf `%.1f` .MarkerX}}" y2="32" vector-effect="non-scaling-stroke"></line>
+          <polygon class="split-pointer" points="{{printf `%.1f` .MarkerLeft}},1 {{printf `%.1f` .MarkerRight}},1 {{printf `%.1f` .MarkerX}},8"></polygon>
+          <polygon class="split-pointer" points="{{printf `%.1f` .MarkerLeft}},35 {{printf `%.1f` .MarkerRight}},35 {{printf `%.1f` .MarkerX}},28"></polygon>
+        </svg>
+        <div class="split-scale mono" aria-hidden="true">
+          <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+        </div>
+      </section>{{end}}
       {{if .Meters}}<section class="card analytics" aria-labelledby="visual-metrics-title">
         <div class="card-heading">
           <h2 id="visual-metrics-title">At a glance</h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span>

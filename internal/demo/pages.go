@@ -58,11 +58,25 @@ type ConfigNode struct {
 	Children          []ConfigNode
 }
 
+type SplitMeter struct {
+	Title        string
+	LeftID       string
+	LeftLabel    string
+	LeftReading  string
+	LeftDetail   string
+	RightID      string
+	RightLabel   string
+	RightReading string
+	RightDetail  string
+	LeftPct      float64
+}
+
 type Page struct {
 	Path, Title, Description, Source string
 	Sections                         []Section
 	Series                           map[string]*Series
 	Meters                           map[string][]Meter
+	SplitMeters                      map[string]*SplitMeter
 	Heatmaps                         map[string]*Heatmap
 	InterfaceDetail                  *InterfaceDetail
 	Summaries                        map[string][]KPI
@@ -103,6 +117,16 @@ type Meter struct {
 type MeterView struct {
 	Meter
 	Href string
+}
+
+type SplitMeterView struct {
+	SplitMeter
+	LeftHref, RightHref string
+	LeftW, RightW       float64
+	MarkerX             float64
+	MarkerLeft          float64
+	MarkerRight         float64
+	AriaLabel           string
 }
 
 type Section struct {
@@ -276,6 +300,7 @@ type PageView struct {
 	Heatmap                        *HeatmapView
 	Visual                         []VisualMark
 	Meters                         []MeterView
+	SplitMeter                     *SplitMeterView
 	Diagram                        bool
 	LookupIP                       string
 	LookupResult                   *RecordView
@@ -633,6 +658,34 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 				v.Meters = append(v.Meters, MeterView{meter, record.Href})
 			}
 		}
+	}
+	if sm := page.SplitMeters[v.TabID]; sm != nil {
+		pct := sm.LeftPct
+		if pct < 0 {
+			pct = 0
+		} else if pct > 100 {
+			pct = 100
+		}
+		leftW := pct * 10.0
+		rightW := 1000.0 - leftW
+		markerX := leftW
+		if markerX < 6 {
+			markerX = 6
+		} else if markerX > 994 {
+			markerX = 994
+		}
+		smv := &SplitMeterView{
+			SplitMeter:  *sm,
+			LeftHref:    link(page.Path, "tab", v.TabID, "sel", sm.LeftID) + "#details",
+			RightHref:   link(page.Path, "tab", v.TabID, "sel", sm.RightID) + "#details",
+			LeftW:       leftW,
+			RightW:      rightW,
+			MarkerX:     markerX,
+			MarkerLeft:  markerX - 6,
+			MarkerRight: markerX + 6,
+			AriaLabel:   fmt.Sprintf("%s: %s %s, %s %s", sm.Title, sm.LeftLabel, sm.LeftReading, sm.RightLabel, sm.RightReading),
+		}
+		v.SplitMeter = smv
 	}
 	v.Diagram = page.Path == "/topology" && len(v.Visual) > 0
 	if page.Path == "/firewall" && (v.TabID == "chains" || v.TabID == "zones") && len(page.ZonePolicies) > 0 {

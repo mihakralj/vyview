@@ -81,9 +81,16 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 				{"queue0", "ceetm", "Queue 0", []int{4, 12, 33, 14, 25, 20, 18, 66, 35}},
 				{"queue1", "ceetm-1", "Queue 1", []int{12, 39, 61, 110, 82, 43, 36, 124, 92}},
 			})}
+			page.SplitMeters = map[string]*SplitMeter{
+				"offload": {
+					Title: "Offloaded vs. Software share",
+					LeftID: "hardware", LeftLabel: "Hardware share", LeftReading: "93.8%", LeftDetail: "hardware path",
+					RightID: "software", RightLabel: "Software share", RightReading: "6.2%", RightDetail: "kernel software",
+					LeftPct: 93.8,
+				},
+			}
 			page.Meters = map[string][]Meter{
-				"offload": {{"hardware", "Hardware share", "93.8%", 938, 1000}, {"software", "Software share", "6.2%", 62, 1000}},
-				"queues":  {{"ceetm", "CEETM occupancy", "18 of 128", 18, 128}, {"bman", "BMan occupancy", "112 of 512", 112, 512}, {"shunt", "Shunt occupancy", "160 of 1,024", 160, 1024}},
+				"queues": {{"ceetm", "CEETM occupancy", "18 of 128", 18, 128}, {"bman", "BMan occupancy", "112 of 512", 112, 512}, {"shunt", "Shunt occupancy", "160 of 1,024", 160, 1024}},
 			}
 		case path == "/clients":
 			page.Meters = map[string][]Meter{"talkers": {

@@ -1585,6 +1585,73 @@ button {
   background: var(--accent);
 }
 
+.split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.split-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.split-swatch {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  flex: none;
+}
+
+.split-swatch-left {
+  background: var(--chart-15);
+}
+
+.split-swatch-right {
+  background: var(--chart-6);
+}
+
+.split-bar {
+  display: block;
+  width: 100%;
+  height: 36px;
+}
+
+.split-left {
+  fill: var(--chart-15);
+}
+
+.split-right {
+  fill: var(--chart-6);
+}
+
+.split-marker-halo {
+  stroke: var(--bg);
+  stroke-width: 6;
+}
+
+.split-marker {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.split-pointer {
+  fill: var(--text);
+}
+
+.split-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .zone-explanation {
   font-size: 12px;
   margin-bottom: 12px;
