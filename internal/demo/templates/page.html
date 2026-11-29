@@ -47,7 +47,7 @@
         </div>
         {{if and $.Shell.Live .Metric}}
         <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="220">
-          {{if .Path}}<svg class="chart detail-chart" viewBox="0 0 800 220" role="img" aria-label="{{.Title}}"><path class="chart-rx" d="{{.Path}}"></path>{{if .TXPath}}<path class="chart-tx" d="{{.TXPath}}"></path>{{end}}</svg>{{else}}<p class="empty">Connecting to live stream…</p>{{end}}
+          <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
         {{else}}
         {{if .TXPath}}<div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i
@@ -79,14 +79,14 @@
             <h2 id="power-chart-title">Board power · USB Power Delivery</h2>
             <span class="source">Live</span>
           </div>
-          <vy-chart id="sys-power-chart" data-metric="sys:power" data-range="{{.RangeID}}" data-mode="line" data-unit="W" data-height="170"></vy-chart>
+          <vy-chart id="sys-power-chart" data-metric="sys:power" data-range="{{.RangeID}}" data-mode="line" data-unit="W" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
         </section>
         <section class="card analytics" aria-labelledby="temp-chart-title">
           <div class="card-heading">
             <h2 id="temp-chart-title">Peak thermal</h2>
             <span class="source">Live</span>
           </div>
-          <vy-chart id="sys-temp-chart" data-metric="sys:temp" data-range="{{.RangeID}}" data-mode="line" data-unit="°C" data-height="170"></vy-chart>
+          <vy-chart id="sys-temp-chart" data-metric="sys:temp" data-range="{{.RangeID}}" data-mode="line" data-unit="°C" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
         </section>
       </div>
       {{end}}

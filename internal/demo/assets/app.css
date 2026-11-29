@@ -513,6 +513,39 @@ vy-chart {
   width: 100%;
 }
 
+vy-chart[data-height="230"] {
+  min-height: 258px;
+}
+
+vy-chart[data-height="220"] {
+  min-height: 248px;
+}
+
+vy-chart[data-height="170"] {
+  min-height: 198px;
+}
+
+.vy-chart-skeleton {
+  width: 100%;
+  height: 220px;
+  margin-top: 28px;
+  border-top: 1px solid var(--chart-grid);
+  border-bottom: 1px solid var(--chart-grid);
+  background-image: linear-gradient(to bottom, transparent calc(25% - 1px), var(--chart-grid) calc(25% - 1px), var(--chart-grid) 25%, transparent 25%, transparent calc(50% - 1px), var(--chart-grid) calc(50% - 1px), var(--chart-grid) 50%, transparent 50%, transparent calc(75% - 1px), var(--chart-grid) calc(75% - 1px), var(--chart-grid) 75%, transparent 75%);
+}
+
+vy-chart[data-height="230"] .vy-chart-skeleton {
+  height: 230px;
+}
+
+vy-chart[data-height="170"] .vy-chart-skeleton {
+  height: 170px;
+}
+
+vy-chart[data-mode="btop"] .vy-chart-skeleton {
+  background-image: linear-gradient(to bottom, transparent calc(25% - 1px), var(--chart-grid) calc(25% - 1px), var(--chart-grid) 25%, transparent 25%, transparent calc(50% - 1px), var(--border-strong) calc(50% - 1px), var(--border-strong) 50%, transparent 50%, transparent calc(75% - 1px), var(--chart-grid) calc(75% - 1px), var(--chart-grid) 75%, transparent 75%);
+}
+
 .vy-chart-bar {
   display: flex;
   align-items: center;

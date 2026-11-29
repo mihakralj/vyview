@@ -32,7 +32,7 @@
           <div class="card-heading chart-heading"><div><h2 id="chart-title">{{if .Shell.Live}}Throughput · All interfaces{{else}}Throughput · WAN {{.WANName}}{{end}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}aggregate physical TX/RX stream{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
           {{if .Shell.Live}}
           <vy-chart id="overview-total-chart" data-metric="iface:all" data-range="{{.RangeID}}" data-mode="btop" data-unit="bps" data-height="230">
-            {{if .Points}}<svg class="chart" viewBox="0 0 800 220" role="img" aria-label="Total interface throughput fallback"><path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path></svg>{{else}}<p class="empty">Connecting to live throughput stream…</p>{{end}}
+            <div class="vy-chart-skeleton" aria-hidden="true"></div>
           </vy-chart>
           {{else if .Points}}
           <div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i class="legend-dot tx"></i> Transmit</span><span class="muted">{{.ChartUnit}}</span></div>
