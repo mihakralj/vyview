@@ -773,6 +773,11 @@ h3 {
   gap: 12px;
 }
 
+.hero-side-single .link-list {
+  max-height: 290px;
+  overflow-y: auto;
+}
+
 .card {
   min-width: 0;
   background: var(--surface);
@@ -1634,6 +1639,10 @@ footer {
 
   .hero-side {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .hero-side.hero-side-single {
+    grid-template-columns: 1fr;
   }
 }
 

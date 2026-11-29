@@ -104,8 +104,8 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	}{
 		{
 			path:   "/",
-			want:   []string{"vyos-mono", "Live", "WAN · pppoe10", "10.99.50.16", "10.99.50.1", "54 °C", "10.8 W"},
-			forbid: []string{"Demo data", "Example gateway", "demo-router"},
+			want:   []string{"vyos-mono", "Live", "Interfaces", "eth0", "eth3", "pppoe10", "54 °C", "10.8 W"},
+			forbid: []string{"Demo data", "Example gateway", "demo-router", "WAN · pppoe10", "WAN · eth0"},
 		},
 		{
 			path:   "/interfaces",

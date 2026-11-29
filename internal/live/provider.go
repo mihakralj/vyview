@@ -248,13 +248,10 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		o.TXPath = demo.ChartPathWithMax(pts, false, ceil)
 	}
 
-	// Top links summary (non-kernel, non-loopback, up to 6 links).
+	// All non-kernel, non-loopback interfaces in router order (no 6-link truncation).
 	for _, iface := range snap.Interfaces.Interfaces {
 		if iface.KernelInternal || iface.Kind == "Loopback" {
 			continue
-		}
-		if len(o.Links) >= 6 {
-			break
 		}
 		rxStr, txStr := "—", "—"
 		if r, ok := snap.Rates[iface.Name]; ok && r.HasRate && iface.LinkUp {
@@ -283,12 +280,26 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	if p.Diag != nil {
 		ds := p.Diag.Latest()
 		if ds.HasRun && ds.Gateway.HasData {
+			gwVal := "Unreachable"
+			gwStatus := "warning"
 			if ds.Gateway.Reachable {
-				o.WANLatency = fmt.Sprintf("%.1f ms", ds.Gateway.AvgMS)
-			} else {
-				o.WANLatency = "Unreachable"
+				gwVal = fmt.Sprintf("%.1f ms", ds.Gateway.AvgMS)
+				if ds.Gateway.LossPct == 0 && ds.Gateway.AvgMS < 150 {
+					gwStatus = "ok"
+				}
 			}
+			o.WANLatency = gwVal
 			o.WANLoss = fmt.Sprintf("%.0f%%", ds.Gateway.LossPct)
+			det := fmt.Sprintf("%.0f%% loss", ds.Gateway.LossPct)
+			if ds.DNS.Reachable {
+				det += fmt.Sprintf(" · DNS %.1f ms", ds.DNS.AvgMS)
+			}
+			o.KPIs = append(o.KPIs, demo.KPI{
+				Name:   "Gateway RTT",
+				Value:  gwVal,
+				Detail: det,
+				Status: gwStatus,
+			})
 		}
 	}
 	o.Talkers = p.overviewTalkers(ctx, snap)

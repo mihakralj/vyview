@@ -13,17 +13,19 @@
       </div>
       {{if .Alert}}<div class="alert" role="status"><span aria-hidden="true">⚠</span><strong>{{if .Shell.Live}}Notice{{else}}Demo notice{{end}}</strong><span>{{.Alert}}</span><a href="{{index .EvidenceLinks `/health`}}">View health</a></div>{{end}}
       <div class="hero-grid">
-        <div class="hero-side">
+        <div class="hero-side{{if .Shell.Live}} hero-side-single{{end}}">
+          {{if not .Shell.Live}}
           <section class="card wan" aria-labelledby="wan-title">
-            <div class="card-heading"><h2 id="wan-title"><a href="{{index .EvidenceLinks `wan`}}">WAN · {{.WANName}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
+            <div class="card-heading"><h2 id="wan-title"><a href="{{index .EvidenceLinks `wan`}}">WAN · {{.WANName}}</a></h2><span class="source">Fixture</span></div>
             <p class="state {{if eq .WANState `Up`}}state-ok{{else}}state-unknown{{end}}"><span aria-hidden="true">●</span> {{.WANState}}</p>
             <p class="wan-address">{{.WANAddress}}</p>
             {{if or .WANPrefix .WANGateway}}<p class="muted mono">{{if .WANPrefix}}{{.WANPrefix}}{{end}}{{if and .WANPrefix .WANGateway}} · {{end}}{{if .WANGateway}}gateway {{.WANGateway}}{{end}}</p>{{end}}
-            {{if or .WANLatency .WANLoss .WANLease}}<div class="wan-meta">{{if .WANLatency}}<span>Gateway RTT <strong>{{.WANLatency}}</strong></span>{{end}}{{if .WANLoss}}<span>Loss <strong>{{.WANLoss}}</strong></span>{{end}}{{if .WANLease}}<span>Lease <strong>{{.WANLease}}</strong></span>{{end}}</div>{{else if not .Shell.Live}}<p class="muted">No demo sample available</p>{{end}}
+            {{if or .WANLatency .WANLoss .WANLease}}<div class="wan-meta">{{if .WANLatency}}<span>Gateway RTT <strong>{{.WANLatency}}</strong></span>{{end}}{{if .WANLoss}}<span>Loss <strong>{{.WANLoss}}</strong></span>{{end}}{{if .WANLease}}<span>Lease <strong>{{.WANLease}}</strong></span>{{end}}</div>{{else}}<p class="muted">No demo sample available</p>{{end}}
           </section>
+          {{end}}
           <section id="links" class="card" aria-labelledby="links-title">
-            <div class="card-heading"><h2 id="links-title"><a href="{{index .EvidenceLinks `/interfaces`}}">Links</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-            {{if .Links}}<ul class="link-list">{{range .Links}}<li><span><span class="link-dot {{if eq .State `Up`}}ok{{else}}unknown{{end}}" aria-hidden="true">●</span> <a href="{{index $.EvidenceLinks .Name}}"><strong>{{.Name}}</strong></a> <span class="muted">{{.Description}}</span></span><span class="mono link-rate">{{.RX}} ↓ <span class="muted">/</span> {{.TX}} ↑</span></li>{{end}}</ul>{{else}}<p class="empty">Link data unavailable</p>{{end}}
+            <div class="card-heading"><h2 id="links-title"><a href="{{index .EvidenceLinks `/interfaces`}}">{{if .Shell.Live}}Interfaces{{else}}Links{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
+            {{if .Links}}<ul class="link-list">{{range .Links}}<li><span><span class="link-dot {{if eq .State `Up`}}ok{{else}}unknown{{end}}" aria-hidden="true">●</span> <a href="{{index $.EvidenceLinks .Name}}"><strong>{{.Name}}</strong></a> <span class="muted">{{.Description}}</span></span><span class="mono link-rate"><span class="btop-dir-tx">↑</span> {{.TX}} <span class="muted">/</span> <span class="btop-dir-rx">↓</span> {{.RX}}</span></li>{{end}}</ul>{{else}}<p class="empty">Link data unavailable</p>{{end}}
           </section>
         </div>
         <section class="card chart-card" aria-labelledby="chart-title">
