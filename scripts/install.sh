@@ -144,6 +144,7 @@ do_uninstall() {
 
   remove_bootup_hook
   rm -rf "$CONFIG_PERSIST_DIR"
+  rm -f /etc/sysctl.d/90-vyview.conf
 
   local ddir
   ddir="$(detect_data_dir)"
@@ -268,6 +269,23 @@ setup_storage() {
   log "Persistent ring directory ready: $ddir"
 }
 
+configure_sysctl() {
+  if [ -d /etc/sysctl.d ]; then
+    cat > /etc/sysctl.d/90-vyview.conf <<'EOF'
+# vyview telemetry prerequisites (read-only conntrack byte accounting + unprivileged ICMP probes)
+net.netfilter.nf_conntrack_acct = 1
+net.ipv4.ping_group_range = 0 2147483647
+EOF
+  fi
+  if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
+    printf '1\n' > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
+  fi
+  if [ -w /proc/sys/net/ipv4/ping_group_range ]; then
+    printf '0 2147483647\n' > /proc/sys/net/ipv4/ping_group_range 2>/dev/null || true
+  fi
+  log "Enabled nf_conntrack_acct=1 and unprivileged ICMP ping_group_range."
+}
+
 install_systemd_units() {
   local ddir="$1"
   local run_user="$2"
@@ -325,7 +343,7 @@ Restart=on-failure
 RestartSec=3s
 AmbientCapabilities=
 CapabilityBoundingSet=
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
@@ -507,6 +525,7 @@ main() {
   fi
 
   setup_storage "$ddir" "$run_user" "$run_group"
+  configure_sysctl
   install_binary "$src_bin"
   install_systemd_units "$ddir" "$run_user" "$run_group"
 

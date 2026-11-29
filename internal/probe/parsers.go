@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,13 +52,26 @@ type ConntrackFlow struct {
 	Bytes    uint64 `json:"bytes,omitempty"`
 }
 
+type ClientTalker struct {
+	IP             string `json:"ip"`
+	Flows          int    `json:"flows"`
+	OffloadedFlows int    `json:"offloaded_flows"`
+	RxBytes        uint64 `json:"rx_bytes"`
+	TxBytes        uint64 `json:"tx_bytes"`
+	RxPackets      uint64 `json:"rx_packets"`
+	TxPackets      uint64 `json:"tx_packets"`
+	Protocols      string `json:"protocols,omitempty"`
+}
+
 type ConntrackSnapshot struct {
 	Total           int             `json:"total"`
 	Offloaded       int             `json:"offloaded"`
 	HardwareOffload int             `json:"hardware_offload"`
 	Software        int             `json:"software"`
 	NATCount        int             `json:"nat_count"`
+	AcctEnabled     bool            `json:"acct_enabled"`
 	Flows           []ConntrackFlow `json:"flows"`
+	Talkers         []ClientTalker  `json:"talkers,omitempty"`
 }
 
 type Qdisc struct {
@@ -253,12 +268,43 @@ func summarizeNftMatch(m map[string]any) string {
 }
 
 // ParseConntrack parses Linux /proc/net/nf_conntrack up to maxFlows returned rows
-// while accurately counting all total/offloaded/NAT flows.
+// while accurately counting all total/offloaded/NAT flows and aggregating top-64
+// per-client talkers across the entire table.
 func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 	if maxFlows <= 0 {
 		maxFlows = 200
 	}
 	var snap ConntrackSnapshot
+	type talkerAcc struct {
+		ClientTalker
+		protos map[string]struct{}
+	}
+	talkerMap := make(map[string]*talkerAcc)
+	addTalker := func(ip, proto string, offloaded bool, rxB, txB, rxP, txP uint64) {
+		if ip == "" || isNoiseIP(ip) {
+			return
+		}
+		acc, ok := talkerMap[ip]
+		if !ok {
+			acc = &talkerAcc{
+				ClientTalker: ClientTalker{IP: ip},
+				protos:       make(map[string]struct{}, 3),
+			}
+			talkerMap[ip] = acc
+		}
+		acc.Flows++
+		if offloaded {
+			acc.OffloadedFlows++
+		}
+		acc.RxBytes += rxB
+		acc.TxBytes += txB
+		acc.RxPackets += rxP
+		acc.TxPackets += txP
+		if proto != "" {
+			acc.protos[proto] = struct{}{}
+		}
+	}
+
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 	for sc.Scan() {
@@ -279,7 +325,8 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 		var origSrc, origDst, origSport, origDport string
 		var repSrc, repDst, repSport, repDport string
 		var seenOrig bool
-		var pkts, bytes uint64
+		var origPkts, origBytes, repPkts, repBytes uint64
+		var sawPkts, sawBytes int
 		path := "Software"
 
 		for _, f := range fields[5:] {
@@ -323,25 +370,50 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 				}
 			case strings.HasPrefix(f, "packets="):
 				if v, err := strconv.ParseUint(strings.TrimPrefix(f, "packets="), 10, 64); err == nil {
-					pkts += v
+					if sawPkts == 0 {
+						origPkts = v
+					} else {
+						repPkts = v
+					}
+					sawPkts++
+					snap.AcctEnabled = true
 				}
 			case strings.HasPrefix(f, "bytes="):
 				if v, err := strconv.ParseUint(strings.TrimPrefix(f, "bytes="), 10, 64); err == nil {
-					bytes += v
+					if sawBytes == 0 {
+						origBytes = v
+					} else {
+						repBytes = v
+					}
+					sawBytes++
+					snap.AcctEnabled = true
 				}
 			case !strings.Contains(f, "=") && !strings.HasPrefix(f, "[") && state == "":
 				state = f
 			}
 		}
 
+		isOffloaded := false
 		switch path {
 		case "Hardware":
 			snap.HardwareOffload++
 			snap.Offloaded++
+			isOffloaded = true
 		case "Flowtable":
 			snap.Offloaded++
+			isOffloaded = true
 		default:
 			snap.Software++
+		}
+
+		// Attribute traffic to the client initiator (origSrc: tx=orig, rx=reply).
+		// For inbound public->private flows, attribute to the internal destination instead.
+		if origSrc != "" && !isNoiseIP(origSrc) {
+			if !isLocalClientIP(origSrc) && origDst != "" && isLocalClientIP(origDst) {
+				addTalker(origDst, proto, isOffloaded, origBytes, repBytes, origPkts, repPkts)
+			} else {
+				addTalker(origSrc, proto, isOffloaded, repBytes, origBytes, repPkts, origPkts)
+			}
 		}
 
 		nat := ""
@@ -368,12 +440,84 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 				NAT:      nat,
 				Path:     path,
 				Timeout:  timeout,
-				Packets:  pkts,
-				Bytes:    bytes,
+				Packets:  origPkts + repPkts,
+				Bytes:    origBytes + repBytes,
 			})
 		}
 	}
+
+	if len(talkerMap) > 0 {
+		talkers := make([]ClientTalker, 0, len(talkerMap))
+		for _, acc := range talkerMap {
+			ps := make([]string, 0, len(acc.protos))
+			for p := range acc.protos {
+				ps = append(ps, p)
+			}
+			slices.Sort(ps)
+			acc.Protocols = strings.Join(ps, ", ")
+			talkers = append(talkers, acc.ClientTalker)
+		}
+		slices.SortFunc(talkers, func(a, b ClientTalker) int {
+			if snap.AcctEnabled {
+				aTot := a.RxBytes + a.TxBytes
+				bTot := b.RxBytes + b.TxBytes
+				if aTot != bTot {
+					if aTot > bTot {
+						return -1
+					}
+					return 1
+				}
+			}
+			if a.Flows != b.Flows {
+				if a.Flows > b.Flows {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.IP, b.IP)
+		})
+		if len(talkers) > 64 {
+			talkers = talkers[:64]
+		}
+		snap.Talkers = talkers
+	}
+
 	return snap
+}
+
+func isNoiseIP(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return true
+	}
+	if addr.IsLoopback() || addr.IsMulticast() || addr.IsUnspecified() || addr.IsLinkLocalMulticast() || addr.IsLinkLocalUnicast() {
+		return true
+	}
+	if addr.Is4() {
+		b := addr.As4()
+		if b[3] == 255 || (b[0] >= 224) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalClientIP(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return false
+	}
+	if addr.IsPrivate() {
+		return true
+	}
+	// RFC 6598 CGNAT (100.64.0.0/10, commonly used by Tailscale/WireGuard overlays)
+	if addr.Is4() {
+		b := addr.As4()
+		if b[0] == 100 && b[1] >= 64 && b[1] <= 127 {
+			return true
+		}
+	}
+	return false
 }
 
 func joinHostPort(host, port string) string {

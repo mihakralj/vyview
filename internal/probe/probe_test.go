@@ -105,3 +105,31 @@ func TestUnixSocketRoundTrip(t *testing.T) {
 		t.Fatalf("server exited with error: %v", err)
 	}
 }
+
+func TestConntrackTalkerAggregation(t *testing.T) {
+	// With nf_conntrack_acct=1: first packets/bytes = orig (TX from src), second = reply (RX to src).
+	raw := strings.Join([]string{
+		"ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.10 dst=1.1.1.1 sport=51000 dport=443 packets=10 bytes=1200 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=51000 packets=25 bytes=32000 [ASSURED] [HW_OFFLOAD] mark=0 use=2",
+		"ipv4 2 udp 17 30 src=192.168.1.10 dst=192.168.1.1 sport=53000 dport=53 packets=2 bytes=140 src=192.168.1.1 dst=192.168.1.10 sport=53 dport=53000 packets=2 bytes=260 [ASSURED] mark=0 use=2",
+		"ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.20 dst=9.9.9.9 sport=42000 dport=443 packets=5 bytes=500 src=9.9.9.9 dst=203.0.113.5 sport=443 dport=42000 packets=6 bytes=1500 [ASSURED] mark=0 use=2",
+		"ipv4 2 udp 17 20 src=127.0.0.1 dst=127.0.0.1 sport=1234 dport=53 packets=1 bytes=60 [UNREPLIED] src=127.0.0.1 dst=127.0.0.1 sport=53 dport=1234 packets=0 bytes=0 mark=0 use=2",
+	}, "\n")
+
+	ct := ParseConntrack(strings.NewReader(raw), 10)
+	if !ct.AcctEnabled {
+		t.Fatal("expected AcctEnabled=true")
+	}
+	if len(ct.Talkers) != 2 {
+		t.Fatalf("expected 2 unicast talkers (loopback excluded), got %+v", ct.Talkers)
+	}
+	top := ct.Talkers[0]
+	if top.IP != "192.168.1.10" || top.Flows != 2 || top.OffloadedFlows != 1 || top.TxBytes != 1340 || top.RxBytes != 32260 {
+		t.Fatalf("unexpected top talker: %+v", top)
+	}
+	if top.Protocols != "TCP, UDP" {
+		t.Fatalf("expected sorted protocols 'TCP, UDP', got %q", top.Protocols)
+	}
+	if ct.Talkers[1].IP != "192.168.1.20" || ct.Talkers[1].RxBytes != 1500 || ct.Talkers[1].TxBytes != 500 {
+		t.Fatalf("unexpected second talker: %+v", ct.Talkers[1])
+	}
+}

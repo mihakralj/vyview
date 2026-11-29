@@ -14,6 +14,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/live"
 	"github.com/mihakralj/vyview/internal/metrics"
 	"github.com/mihakralj/vyview/internal/probe"
@@ -102,6 +103,9 @@ func main() {
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
 		prov := live.NewProviderWithHub(ringStore, hub)
+		diagCol := diag.NewCollector(ringStore)
+		prov.Diag = diagCol
+		go diagCol.Run(ctx)
 		var pc *probe.Client
 		if *probeSock != "" && *probeSock != "none" {
 			pc = probe.NewClient(*probeSock)

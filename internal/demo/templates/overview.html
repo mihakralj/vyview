@@ -52,7 +52,7 @@
       <div class="bottom-grid">
         <section id="traffic" class="card" aria-labelledby="traffic-title">
           <div class="card-heading"><h2 id="traffic-title"><a href="{{index .EvidenceLinks `/clients`}}">{{if .Shell.Live}}Top talkers{{else}}Top talkers · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Talkers}}<div class="table-wrap"><table><thead><tr><th>Client</th><th>Address</th><th>Received</th><th>Sent</th></tr></thead><tbody>{{range .Talkers}}<tr><td><strong>{{.Name}}</strong></td><td class="mono">{{.Address}}</td><td class="mono">{{.Received}}</td><td class="mono">{{.Sent}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{if .Shell.Live}}Flow accounting collector not yet wired in live mode.{{else}}Client data unavailable{{end}}</p>{{end}}
+          {{if .Talkers}}<div class="table-wrap"><table><thead><tr><th>Client</th><th>Address</th><th>Received</th><th>Sent</th></tr></thead><tbody>{{range .Talkers}}<tr><td><strong>{{.Name}}</strong></td><td class="mono">{{.Address}}</td><td class="mono">{{.Received}}</td><td class="mono">{{.Sent}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{if .Shell.Live}}No active client flows observed yet.{{else}}Client data unavailable{{end}}</p>{{end}}
         </section>
         <section id="events" class="card" aria-labelledby="events-title">
           <div class="card-heading"><h2 id="events-title"><a href="{{index .EvidenceLinks `/logs`}}">{{if .Shell.Live}}Recent events{{else}}Recent events · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>

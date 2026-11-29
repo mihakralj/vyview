@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/mihakralj/vyview/internal/clients"
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/ring"
@@ -29,6 +31,7 @@ type Provider struct {
 	store      *ring.Store
 	hub        *sse.Hub
 	Probe      *probe.Client
+	Diag       *diag.Collector
 	ConfigRoot fs.FS
 	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
 	RoutingFn  func(ctx context.Context) (routing.Snapshot, error)
@@ -39,6 +42,9 @@ type Provider struct {
 	configCache      vyosconfig.Snapshot
 	configCachedAt   time.Time
 	hasConfigCache   bool
+	namesCache       clients.NameMap
+	namesCachedAt    time.Time
+	hasNamesCache    bool
 	routingCache     routing.Snapshot
 	routingCachedAt  time.Time
 	hasRoutingCache  bool
@@ -96,11 +102,37 @@ func (p *Provider) Subscribe() (<-chan struct{}, func()) {
 }
 
 func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	if metric == "diag:rtt" && p.Diag != nil {
+		ts, gw, up, dns := p.Diag.QueryRTT()
+		return ring.ColumnarSeries{
+			Metric:    "diag:rtt",
+			Range:     rangeID,
+			Unit:      "ms",
+			Mode:      "line",
+			WindowSec: 1800,
+			Series: []ring.ColumnarMeta{
+				{Label: "Gateway", Color: "--chart-1"},
+				{Label: "Upstream", Color: "--chart-6"},
+				{Label: "DNS", Color: "--chart-3"},
+			},
+			Timestamps: ts,
+			Values:     [][]float64{gw, up, dns},
+		}, true
+	}
 	return p.store.QueryColumnar(metric, rangeID)
 }
 
 func (p *Provider) LatestTick(_ context.Context) (any, bool) {
-	return p.store.LatestTick()
+	tick, ok := p.store.LatestTick()
+	if !ok {
+		return nil, false
+	}
+	if p.Diag != nil {
+		if vals, ok := p.Diag.LatestTickValues(); ok {
+			tick.Metrics["diag:rtt"] = vals
+		}
+	}
+	return tick, true
 }
 
 func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
@@ -117,7 +149,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	}
 }
 
-func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.Overview, error) {
+func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo.Overview, error) {
 	ranges := []demo.RangeOption{
 		{ID: "live", Label: "Live (5m)", Selected: rangeID == "live"},
 		{ID: "1h", Label: "Last hour", Selected: rangeID == "1h"},
@@ -247,7 +279,19 @@ func (p *Provider) Overview(_ context.Context, rangeID, scenario string) (demo.O
 	if alerts := activeAlerts(snap); len(alerts) > 0 {
 		o.Alert = fmt.Sprintf("%d active health notice(s): %s", len(alerts), alerts[0].Detail)
 	}
-	o.Events = p.overviewEvents(context.Background())
+	if p.Diag != nil {
+		ds := p.Diag.Latest()
+		if ds.HasRun && ds.Gateway.HasData {
+			if ds.Gateway.Reachable {
+				o.WANLatency = fmt.Sprintf("%.1f ms", ds.Gateway.AvgMS)
+			} else {
+				o.WANLatency = "Unreachable"
+			}
+			o.WANLoss = fmt.Sprintf("%.0f%%", ds.Gateway.LossPct)
+		}
+	}
+	o.Talkers = p.overviewTalkers(ctx, snap)
+	o.Events = p.overviewEvents(ctx)
 	return o, nil
 }
 
@@ -271,7 +315,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/routing":
 		return p.routingPage(ctx), nil
 	case path == "/clients":
-		return p.clientsPage(snap, hasSnap), nil
+		return p.clientsPage(ctx, snap, hasSnap), nil
 	case path == "/topology":
 		return p.topologyPage(ctx, snap, hasSnap), nil
 	case path == "/services":
@@ -286,6 +330,8 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.wireguardPage(ctx), nil
 	case path == "/dataplane":
 		return p.dataplanePage(ctx, snap, hasSnap), nil
+	case path == "/diagnostics":
+		return p.diagnosticsPage(rangeID, snap, hasSnap), nil
 	case path == "/settings":
 		return demo.Page{
 			Path:        "/settings",
@@ -295,9 +341,6 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 			Sections:    []demo.Section{{ID: "display", Title: "Display"}},
 		}, nil
 	default:
-		if page, ok := unimplementedPage(path); ok {
-			return page, nil
-		}
 		return demo.Page{}, demo.ErrNotFound
 	}
 }
@@ -1570,39 +1613,188 @@ func (p *Provider) routingPage(ctx context.Context) demo.Page {
 	return page
 }
 
-func (p *Provider) clientsPage(snap ring.Snapshot, hasSnap bool) demo.Page {
+func (p *Provider) loadClientNamesCached() clients.NameMap {
+	p.cacheMu.Lock()
+	if p.hasNamesCache && time.Since(p.namesCachedAt) < 10*time.Second {
+		nm := p.namesCache
+		p.cacheMu.Unlock()
+		return nm
+	}
+	p.cacheMu.Unlock()
+
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	nm := clients.Resolve(p.ConfigRoot, cfgRoot)
+	p.cacheMu.Lock()
+	p.namesCache = nm
+	p.namesCachedAt = time.Now()
+	p.hasNamesCache = true
+	p.cacheMu.Unlock()
+	return nm
+}
+
+func (p *Provider) overviewTalkers(ctx context.Context, snap ring.Snapshot) []demo.Talker {
+	ct, ok := p.loadConntrackCached(ctx)
+	if !ok || len(ct.Talkers) == 0 {
+		return nil
+	}
+	names := p.loadClientNamesCached()
+	neighByIP := make(map[string]collect.Neighbor, len(snap.Interfaces.Neighbors))
+	for _, n := range snap.Interfaces.Neighbors {
+		neighByIP[n.IP] = n
+	}
+	limit := min(len(ct.Talkers), 6)
+	out := make([]demo.Talker, 0, limit)
+	for _, tk := range ct.Talkers[:limit] {
+		var mac string
+		if n, ok := neighByIP[tk.IP]; ok {
+			mac = n.MAC
+		}
+		host, _ := names.Lookup(tk.IP, mac)
+		if host == "" {
+			host = tk.IP
+		}
+		var recv, sent string
+		if ct.AcctEnabled {
+			recv = formatBytes(tk.RxBytes)
+			sent = formatBytes(tk.TxBytes)
+		} else {
+			recv = fmt.Sprintf("%d flows", tk.Flows)
+			sent = tk.Protocols
+			if sent == "" {
+				sent = "—"
+			}
+		}
+		out = append(out, demo.Talker{
+			Name:     host,
+			Address:  tk.IP,
+			Received: recv,
+			Sent:     sent,
+		})
+	}
+	return out
+}
+
+func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/clients",
 		Title:       "Traffic & Clients",
-		Description: "Live kernel ARP/NDP neighbor cache across router interfaces and VLANs.",
-		Source:      "Linux Netlink RTM_GETNEIGH",
+		Description: "Live per-client conntrack traffic accounting, DHCP/hosts name resolution, and ARP/NDP neighbor cache.",
+		Source:      "nf_conntrack via vyview-probe & Netlink RTM_GETNEIGH",
 		Sections: []demo.Section{
-			{ID: "talkers", Title: "Neighbors & clients", Columns: []string{"Interface", "MAC", "Identity", "Family"}},
+			{ID: "talkers", Title: "Top talkers", Columns: []string{"Address", "Interface", "Flows", "Received", "Sent", "Offload"}},
+			{ID: "neighbors", Title: "Neighbors & clients", Columns: []string{"Hostname", "Interface", "MAC", "Identity", "Family"}},
 		},
 	}
-	if !hasSnap {
-		return page
+
+	names := p.loadClientNamesCached()
+	neighByIP := make(map[string]collect.Neighbor)
+	if hasSnap {
+		for _, n := range snap.Interfaces.Neighbors {
+			neighByIP[n.IP] = n
+		}
 	}
-	for i, n := range snap.Interfaces.Neighbors {
-		identity := "Hardware MAC"
-		if n.RandomizedMAC {
-			identity = "Private MAC (LAA)"
-		} else if n.MAC == "—" {
-			identity = "No link-layer address"
+
+	// Tab 1: Top talkers from conntrack aggregation.
+	if ct, ok := p.loadConntrackCached(ctx); ok {
+		acctLabel := "Enabled"
+		acctDetail := "nf_conntrack_acct=1"
+		acctStatus := "ok"
+		if !ct.AcctEnabled {
+			acctLabel = "Flows only"
+			acctDetail = "enable nf_conntrack_acct=1 for bytes"
+			acctStatus = "warning"
 		}
-		rel := "/interfaces"
-		if n.IfName != "" {
-			rel = "/interfaces/" + n.IfName
+		page.Summaries = map[string][]demo.KPI{
+			"talkers": {
+				{Name: "Active clients", Value: fmt.Sprintf("%d", len(ct.Talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
+				{Name: "Tracked flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
+				{Name: "Byte accounting", Value: acctLabel, Detail: acctDetail, Status: acctStatus},
+				{Name: "Known neighbors", Value: fmt.Sprintf("%d", len(neighByIP)), Detail: "ARP / NDP cache", Status: "ok"},
+			},
 		}
-		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-			ID:      fmt.Sprintf("neigh-%d", i),
-			Name:    n.IP,
-			Status:  n.State,
-			Detail:  fmt.Sprintf("Observed on %s (%s, %s).", n.IfName, n.MAC, identity),
-			Related: rel,
-			MAC:     n.MAC,
-			Values:  []string{n.IfName, n.MAC, identity, fmt.Sprintf("IPv%d", n.Family)},
-		})
+		for i, tk := range ct.Talkers {
+			var ifaceName, mac string
+			if n, ok := neighByIP[tk.IP]; ok {
+				ifaceName = n.IfName
+				mac = n.MAC
+			}
+			host, hostSrc := names.Lookup(tk.IP, mac)
+			displayName := host
+			if displayName == "" {
+				displayName = tk.IP
+			}
+			if ifaceName == "" {
+				ifaceName = "routed"
+			}
+			recvStr, sentStr := "—", "—"
+			if ct.AcctEnabled {
+				recvStr = formatBytes(tk.RxBytes)
+				sentStr = formatBytes(tk.TxBytes)
+			}
+			offStr := "Software"
+			if tk.OffloadedFlows > 0 {
+				offStr = fmt.Sprintf("%d/%d offloaded", tk.OffloadedFlows, tk.Flows)
+			}
+			rel := "/conntrack"
+			if ifaceName != "routed" {
+				rel = "/interfaces/" + ifaceName
+			}
+			det := fmt.Sprintf("%s (%s): %d active flows (%s), %d offloaded.", displayName, tk.IP, tk.Flows, tk.Protocols, tk.OffloadedFlows)
+			if ct.AcctEnabled {
+				det += fmt.Sprintf(" Received %s (%s pkts), sent %s (%s pkts).", recvStr, formatCount(tk.RxPackets), sentStr, formatCount(tk.TxPackets))
+			} else {
+				det += " Enable sysctl net.netfilter.nf_conntrack_acct=1 to display per-client byte totals."
+			}
+			if hostSrc != "" {
+				det += " Name via " + hostSrc + "."
+			}
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID:      fmt.Sprintf("talker-%d", i),
+				Name:    displayName,
+				Status:  "Active",
+				Detail:  det,
+				Related: rel,
+				MAC:     mac,
+				Values:  []string{tk.IP, ifaceName, fmt.Sprintf("%d", tk.Flows), recvStr, sentStr, offStr},
+			})
+		}
+	}
+
+	// Tab 2: Live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.
+	if hasSnap {
+		for i, n := range snap.Interfaces.Neighbors {
+			identity := "Hardware MAC"
+			if n.RandomizedMAC {
+				identity = "Private MAC (LAA)"
+			} else if n.MAC == "—" {
+				identity = "No link-layer address"
+			}
+			host, hostSrc := names.Lookup(n.IP, n.MAC)
+			hostCol := host
+			if hostCol == "" {
+				hostCol = "—"
+			}
+			rel := "/interfaces"
+			if n.IfName != "" {
+				rel = "/interfaces/" + n.IfName
+			}
+			det := fmt.Sprintf("Observed on %s (%s, %s).", n.IfName, n.MAC, identity)
+			if host != "" {
+				det = fmt.Sprintf("%s (%s) on %s (%s, %s).", host, hostSrc, n.IfName, n.MAC, identity)
+			}
+			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+				ID:      fmt.Sprintf("neigh-%d", i),
+				Name:    n.IP,
+				Status:  n.State,
+				Detail:  det,
+				Related: rel,
+				MAC:     n.MAC,
+				Values:  []string{hostCol, n.IfName, n.MAC, identity, fmt.Sprintf("IPv%d", n.Family)},
+			})
+		}
 	}
 	return page
 }
@@ -2152,19 +2344,179 @@ func formatAgeSec(sec int64) string {
 	}
 }
 
-func unimplementedPage(path string) (demo.Page, bool) {
-	if path != "/diagnostics" {
-		return demo.Page{}, false
-	}
-	return demo.Page{
-		Path:        path,
+func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap bool) demo.Page {
+	page := demo.Page{
+		Path:        "/diagnostics",
 		Title:       "Diagnostics",
-		Description: "Scheduled connectivity probe history (planned for v0.3).",
-		Source:      "Not yet configured",
+		Description: "Live WAN connectivity chain and scheduled gateway, DNS, and upstream reachability probes.",
+		Source:      "Scheduled 15 s ICMP/DNS/TCP probes (in-RAM history)",
 		Sections: []demo.Section{
-			{ID: "overview", Title: "Overview", Columns: []string{"Status"}},
+			{ID: "chain", Title: "Connectivity chain", Columns: []string{"Target / Check", "Reading", "Detail"}},
+			{ID: "targets", Title: "Probe targets", Columns: []string{"Target", "Method", "Avg RTT", "Min / Max", "Loss"}},
+			{ID: "history", Title: "Probe history", Columns: []string{"Time (UTC)", "Summary"}},
 		},
-	}, true
+	}
+
+	var ds diag.Snapshot
+	if p.Diag != nil {
+		ds = p.Diag.Latest()
+	}
+
+	// Build 4-step WAN connectivity chain ("Why is my internet not working?").
+	wan := (*collect.Interface)(nil)
+	if hasSnap {
+		wan = pickWAN(snap.Interfaces)
+	}
+	linkStatus, linkReading, linkDetail, linkTarget := "Warning", "No WAN link", "No active non-loopback interface detected.", "—"
+	if wan != nil {
+		linkTarget = wan.Name
+		if wan.LinkUp {
+			linkStatus = "Healthy"
+			linkReading = "Link Up"
+			if wan.SpeedMbps > 0 {
+				linkReading = fmt.Sprintf("Up · %s", formatSpeedShort(wan.SpeedMbps))
+			}
+			linkDetail = fmt.Sprintf("Physical carrier up on %s (%s, MTU %d).", wan.Name, wan.Kind, wan.MTU)
+		} else {
+			linkStatus = "Failed"
+			linkReading = "Link Down"
+			linkDetail = fmt.Sprintf("No carrier on %s (%s).", wan.Name, wan.SL)
+		}
+	}
+
+	ipStatus, ipReading, ipDetail, ipTarget := "Warning", "Unassigned", "No IP address or default route present.", "—"
+	if hasSnap && snap.Interfaces.DefaultRoute != nil {
+		dr := snap.Interfaces.DefaultRoute
+		ipTarget = dr.IfName
+		gw := dr.Gateway
+		if gw == "" {
+			gw = "point-to-point"
+		}
+		var addrStr string
+		if wan != nil && len(wan.Addresses) > 0 {
+			addrStr = wan.Addresses[0].CIDR
+		}
+		ipStatus = "Healthy"
+		ipReading = "Default route via " + gw
+		ipDetail = fmt.Sprintf("IPv%d default route via %s on %s (%s).", dr.Family, gw, dr.IfName, addrStr)
+	}
+
+	gwStatus, gwReading, gwDetail, gwTarget := "Pending", "Collecting…", "Waiting for first scheduled probe cycle.", "—"
+	dnsStatus, dnsReading, dnsDetail, dnsTarget := "Pending", "Collecting…", "Waiting for first scheduled DNS check.", "—"
+	upStatus, upReading, upDetail, upTarget := "Pending", "Collecting…", "Waiting for first upstream probe.", "1.1.1.1"
+	if ds.HasRun {
+		gwStatus, gwReading, gwDetail, gwTarget = summarizeProbe(ds.Gateway)
+		dnsStatus, dnsReading, dnsDetail, dnsTarget = summarizeProbe(ds.DNS)
+		upStatus, upReading, upDetail, upTarget = summarizeProbe(ds.Upstream)
+	}
+
+	page.Summaries = map[string][]demo.KPI{
+		"chain": {
+			{Name: "Gateway RTT", Value: gwReading, Detail: gwTarget, Status: diagKPIStatus(gwStatus)},
+			{Name: "Gateway loss", Value: formatLossKPI(ds.Gateway, ds.HasRun), Detail: ds.Gateway.Method, Status: diagLossKPIStatus(ds.Gateway, ds.HasRun)},
+			{Name: "DNS latency", Value: dnsReading, Detail: dnsTarget, Status: diagKPIStatus(dnsStatus)},
+			{Name: "Upstream RTT", Value: upReading, Detail: upTarget, Status: diagKPIStatus(upStatus)},
+		},
+	}
+
+	page.Sections[0].Records = []demo.Record{
+		{ID: "step-link", Name: "1. Physical WAN link", Status: linkStatus, Detail: linkDetail, Related: "/interfaces", Values: []string{linkTarget, linkReading, linkDetail}},
+		{ID: "step-route", Name: "2. WAN IP & default route", Status: ipStatus, Detail: ipDetail, Related: "/routing", Values: []string{ipTarget, ipReading, ipDetail}},
+		{ID: "step-gw", Name: "3. Default gateway", Status: gwStatus, Detail: gwDetail, Related: "/interfaces", Values: []string{gwTarget, gwReading, gwDetail}},
+		{ID: "step-dns", Name: "4. DNS resolver", Status: dnsStatus, Detail: dnsDetail, Related: "/services", Values: []string{dnsTarget, dnsReading, dnsDetail}},
+		{ID: "step-upstream", Name: "5. Upstream internet", Status: upStatus, Detail: upDetail, Related: "/health", Values: []string{upTarget, upReading, upDetail}},
+	}
+
+	if ds.HasRun {
+		for idx, pr := range []diag.ProbeResult{ds.Gateway, ds.DNS, ds.Upstream} {
+			st, avgStr, det, tgt := summarizeProbe(pr)
+			minMax := "—"
+			if pr.Reachable {
+				minMax = fmt.Sprintf("%.1f / %.1f ms", pr.MinMS, pr.MaxMS)
+			}
+			lossStr := "—"
+			if pr.HasData {
+				lossStr = fmt.Sprintf("%.0f%%", pr.LossPct)
+			}
+			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+				ID:      fmt.Sprintf("target-%d", idx),
+				Name:    pr.Name,
+				Status:  st,
+				Detail:  det,
+				Related: "/diagnostics",
+				Values:  []string{tgt, pr.Method, avgStr, minMax, lossStr},
+			})
+		}
+		for idx, ev := range ds.History {
+			page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
+				ID:      fmt.Sprintf("hist-%d", idx),
+				Name:    ev.Target,
+				Status:  ev.Status,
+				Detail:  ev.Detail,
+				Related: "/diagnostics",
+				Values:  []string{ev.Time.Format("15:04:05"), ev.Summary},
+			})
+		}
+	}
+
+	if p.Diag != nil {
+		page.Series = map[string]*demo.Series{
+			"chain": {
+				Title:  "Probe latency · Gateway / Upstream / DNS",
+				Unit:   "ms",
+				Metric: "diag:rtt",
+				Mode:   "line",
+			},
+		}
+	}
+	return page
+}
+
+func summarizeProbe(pr diag.ProbeResult) (status, reading, detail, target string) {
+	target = pr.Target
+	if target == "" {
+		target = "—"
+	}
+	detail = pr.Detail
+	if !pr.HasData {
+		return "Warning", "Unavailable", detail, target
+	}
+	if !pr.Reachable {
+		return "Failed", "Unreachable", detail, target
+	}
+	reading = fmt.Sprintf("%.1f ms", pr.AvgMS)
+	if pr.LossPct > 0 || pr.AvgMS > 150 {
+		return "Degraded", reading, detail, target
+	}
+	return "Healthy", reading, detail, target
+}
+
+func diagKPIStatus(st string) string {
+	switch st {
+	case "Healthy":
+		return "ok"
+	case "Pending":
+		return "unknown"
+	default:
+		return "warning"
+	}
+}
+
+func formatLossKPI(pr diag.ProbeResult, hasRun bool) string {
+	if !hasRun || !pr.HasData {
+		return "—"
+	}
+	return fmt.Sprintf("%.0f%%", pr.LossPct)
+}
+
+func diagLossKPIStatus(pr diag.ProbeResult, hasRun bool) string {
+	if !hasRun || !pr.HasData {
+		return "unknown"
+	}
+	if pr.LossPct > 0 {
+		return "warning"
+	}
+	return "ok"
 }
 
 func pickWAN(snap collect.InterfaceSnapshot) *collect.Interface {

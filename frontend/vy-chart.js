@@ -47,6 +47,7 @@ const formatAxisTick = (v, unit) => {
   if (unit === '%') return `${Math.round(v)}%`
   if (unit === 'W') return `${v.toFixed(1)}W`
   if (unit === '°C') return `${Math.round(v)}°C`
+  if (unit === 'ms') return `${v >= 10 ? Math.round(v) : v.toFixed(1)}ms`
   return String(v)
 }
 

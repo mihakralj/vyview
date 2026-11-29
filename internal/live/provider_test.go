@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -13,7 +15,9 @@ import (
 
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/logs"
+	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/routing"
 	"github.com/mihakralj/vyview/internal/services"
@@ -305,13 +309,101 @@ func TestLiveRoutingClientsServicesFirewallDataplane(t *testing.T) {
 		want []string
 	}{
 		{"/routing?tab=routes&ip=10.99.20.113", []string{"10.99.20.0/24", "CONNECTED", "eth4.20"}},
-		{"/clients", []string{"192.168.1.165", "Private MAC (LAA)", "eth0"}},
+		{"/clients?tab=neighbors", []string{"192.168.1.165", "Private MAC (LAA)", "eth0"}},
 		{"/topology", []string{"vyos-rt", "Default gateway (192.168.1.1)", "1 neighbors"}},
 		{"/services", []string{"NTP (chrony)", "216.239.35.8", "FRR routing suite"}},
 		{"/conntrack", []string{"vyview-probe"}},
 		{"/firewall", []string{"Rule 10", "target FT", "offload"}},
 		{"/firewall?tab=flowtables", []string{"Flowtable FT", "hardware", "eth3"}},
 		{"/dataplane", []string{"Flowtable FT", "hardware offload", "1,500"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d", tc.path, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("GET %s: missing %q", tc.path, w)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
+	dir, err := os.MkdirTemp("", "vyp-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ctFile := filepath.Join(dir, "ct")
+	ctData := "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.101 dst=1.1.1.1 sport=50000 dport=443 packets=120 bytes=64000 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=50000 packets=400 bytes=512000 [ASSURED] [HW_OFFLOAD] mark=0 use=2\n"
+	if err := os.WriteFile(ctFile, []byte(ctData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "p.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := &probe.Server{ConntrackPath: ctFile}
+	go func() { _ = srv.ListenAndServe(ctx, sock) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	store := ring.NewStore(16)
+	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-mono"}, collect.InterfaceSnapshot{
+		DefaultRoute: &collect.DefaultRoute{Family: 4, Gateway: "192.168.1.1", IfIndex: 2, IfName: "eth0"},
+		Interfaces: []collect.Interface{
+			{Index: 2, Name: "eth0", Kind: "Ethernet", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, SpeedMbps: 1000, MTU: 1500, VRF: "default", Addresses: []collect.Address{{CIDR: "192.168.1.185/24", Scope: "IPv4"}}},
+		},
+		Neighbors: []collect.Neighbor{
+			{IP: "192.168.1.101", Family: 4, MAC: "aa:bb:cc:dd:ee:01", IfName: "eth0", State: "Reachable"},
+		},
+	})
+
+	diagCol := diag.NewCollector(store)
+	diagCol.PingFn = func(_ context.Context, ip string, _ int) diag.ProbeResult {
+		if ip == "192.168.1.1" {
+			return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 0.7, MinMS: 0.5, MaxMS: 0.9, LossPct: 0, Detail: "ICMP OK"}
+		}
+		return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 9.2, MinMS: 8.8, MaxMS: 9.6, LossPct: 0, Detail: "ICMP OK"}
+	}
+	diagCol.DNSFn = func(_ context.Context, ip string) diag.ProbeResult {
+		return diag.ProbeResult{Target: ip, Method: "DNS UDP", Reachable: true, HasData: true, AvgMS: 4.5, MinMS: 4.5, MaxMS: 4.5, LossPct: 0, Detail: "DNS OK"}
+	}
+	diagCol.ProbeOnce(ctx)
+
+	prov := NewProvider(store)
+	prov.Probe = probe.NewClient(sock)
+	prov.Diag = diagCol
+	prov.ConfigRoot = fstest.MapFS{
+		"run/kea/dhcp4-leases.csv": {Data: []byte("address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state\n192.168.1.101,aa:bb:cc:dd:ee:01,,3600,4102444800,1,0,0,workstation,0\n")},
+	}
+
+	handler, err := demo.HandlerWithProvider(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB", "0.7 ms", "0%"}},
+		{"/clients", []string{"workstation", "192.168.1.101", "500.0 KiB", "1/1 offloaded"}},
+		{"/clients?tab=neighbors", []string{"workstation", "aa:bb:cc:dd:ee:01"}},
+		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}},
+		{"/diagnostics?tab=targets", []string{"Default gateway", "DNS resolver", "Upstream internet", "ICMP"}},
+		{"/diagnostics?tab=history", []string{"WAN connectivity check", "GW 0.7 ms"}},
+		{"/api/series?metric=diag:rtt&range=live", []string{`"metric":"diag:rtt"`, `"unit":"ms"`, `"Gateway"`, `"Upstream"`, `"DNS"`}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
