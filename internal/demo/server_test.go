@@ -112,3 +112,33 @@ func TestHTTPDemo(t *testing.T) {
 		})
 	}
 }
+
+func TestAssetCachingHeaders(t *testing.T) {
+	handler, err := Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/app.css?v="+assetVersion, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", rec.Code)
+	}
+	etag := rec.Header().Get("ETag")
+	cc := rec.Header().Get("Cache-Control")
+	if etag == "" || !strings.Contains(cc, "immutable") {
+		t.Fatalf("expected ETag and immutable Cache-Control, got ETag=%q Cache-Control=%q", etag, cc)
+	}
+	req304 := httptest.NewRequest("GET", "/assets/app.css?v="+assetVersion, nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	handler.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified on matching ETag, got %d", rec304.Code)
+	}
+
+	fontRec := httptest.NewRecorder()
+	handler.ServeHTTP(fontRec, httptest.NewRequest("GET", "/assets/fonts/IBMPlexSans-Regular.woff2", nil))
+	if !strings.Contains(fontRec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("expected immutable Cache-Control for font, got %q", fontRec.Header().Get("Cache-Control"))
+	}
+}

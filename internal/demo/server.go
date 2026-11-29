@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,12 +15,42 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 )
 
 //go:embed templates/*.html assets/*
 var files embed.FS
+
+var (
+	assetVersion string
+	assetETags   map[string]string
+)
+
+func init() {
+	assetETags = make(map[string]string)
+	assetsFS, err := fs.Sub(files, "assets")
+	if err != nil {
+		return
+	}
+	bundle := sha256.New()
+	_ = fs.WalkDir(assetsFS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(assetsFS, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(data)
+		assetETags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+		_, _ = bundle.Write([]byte(p))
+		_, _ = bundle.Write(sum[:])
+		return nil
+	})
+	assetVersion = hex.EncodeToString(bundle.Sum(nil)[:6])
+}
 
 func Handler() (http.Handler, error) {
 	return HandlerWithProvider(Fixtures{})
@@ -178,7 +209,23 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assets))))
+	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
+	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
+		if etag, ok := assetETags[rel]; ok {
+			w.Header().Set("ETag", etag)
+			if strings.HasPrefix(rel, "fonts/") || r.URL.Query().Get("v") != "" {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=3600")
+			}
+			if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, etag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		assetServer.ServeHTTP(w, r)
+	})
 
 	mux.HandleFunc("GET /api/series", func(w http.ResponseWriter, r *http.Request) {
 		sp, ok := provider.(SeriesProvider)
@@ -239,15 +286,31 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		w.Header().Set("X-Accel-Buffering", "no")
 		rc := http.NewResponseController(w)
 
-		sendPatch := func(name string, data any) error {
+		var lastFragHash [32]byte
+		var hasLastFrag bool
+
+		renderFrag := func(name string, data any) ([]byte, [32]byte, error) {
 			full, err := renderBytes(name, data)
 			if err != nil {
-				return err
+				return nil, [32]byte{}, err
 			}
 			frag := extractMainInnerHTML(full)
 			if len(frag) == 0 {
+				return nil, [32]byte{}, nil
+			}
+			return frag, sha256.Sum256(frag), nil
+		}
+
+		sendPatch := func(name string, data any, force bool) error {
+			frag, h, err := renderFrag(name, data)
+			if err != nil || len(frag) == 0 {
+				return err
+			}
+			if !force && hasLastFrag && h == lastFragHash {
 				return nil
 			}
+			lastFragHash = h
+			hasLastFrag = true
 			payload, err := json.Marshal(struct {
 				HTML string `json:"html"`
 			}{HTML: string(frag)})
@@ -282,8 +345,16 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if err := sendTick(); err != nil {
 			return
 		}
-		if err := sendPatch(tmplName, viewData); err != nil {
-			return
+		if q.Get("skip_init") == "1" {
+			// Record initial fragment hash without re-sending the HTML that the browser just loaded.
+			if frag, h, err := renderFrag(tmplName, viewData); err == nil && len(frag) > 0 {
+				lastFragHash = h
+				hasLastFrag = true
+			}
+		} else {
+			if err := sendPatch(tmplName, viewData, true); err != nil {
+				return
+			}
 		}
 
 		ticks, unsub := streamer.Subscribe()
@@ -291,8 +362,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		keepalive := time.NewTicker(15 * time.Second)
 		defer keepalive.Stop()
 		lastPatch := time.Now()
-		patchInterval := time.Second
-		if targetPath == "/" || targetPath == "/system" || strings.HasPrefix(targetPath, "/interfaces/") {
+		patchInterval := 5 * time.Second
+		if targetPath == "/" || targetPath == "/interfaces" || targetPath == "/system" || strings.HasPrefix(targetPath, "/interfaces/") {
 			patchInterval = 2 * time.Second
 		}
 
@@ -312,7 +383,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				if time.Since(lastPatch) >= patchInterval {
 					name, data, bad, err := buildView(r.Context(), targetPath, q)
 					if bad == "" && err == nil {
-						if err := sendPatch(name, data); err != nil {
+						if err := sendPatch(name, data, false); err != nil {
 							return
 						}
 						lastPatch = time.Now()

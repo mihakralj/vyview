@@ -131,8 +131,11 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
     const badge = document.querySelector('[data-live-badge]')
     const params = new URLSearchParams(window.location.search)
     params.set('path', path)
-    const streamURL = '/events?' + params.toString()
+    const reconnectURL = '/events?' + params.toString()
+    params.set('skip_init', '1')
+    const initialURL = '/events?' + params.toString()
     let es = null
+    let initialConnect = true
 
     const setBadge = (label, ok) => {
       if (!badge) return
@@ -204,7 +207,9 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
 
     const connect = () => {
       if (es || document.hidden || !main) return
-      es = new EventSource(streamURL)
+      const url = initialConnect ? initialURL : reconnectURL
+      initialConnect = false
+      es = new EventSource(url)
       es.addEventListener('open', () => setBadge('Live', true))
       es.addEventListener('error', () => setBadge('Reconnecting…', false))
       es.addEventListener('tick', (event) => {
@@ -250,6 +255,16 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       if (document.hidden) disconnect()
       else connect()
     })
+    // Release SSE stream immediately on navigation so HTTP requests never queue behind it.
+    document.addEventListener('click', (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const link = event.target.closest('a[href]')
+      if (!link || link.target || link.hasAttribute('download')) return
+      const href = link.getAttribute('href')
+      if (!href || href.startsWith('#')) return
+      disconnect()
+    })
+    window.addEventListener('beforeunload', disconnect)
     window.addEventListener('pagehide', disconnect)
     connect()
   }

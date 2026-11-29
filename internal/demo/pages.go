@@ -179,6 +179,7 @@ type Shell struct {
 	Live                              bool
 	Hostname, Footer                  string
 	User, LogoutCSRF                  string
+	AssetVer                          string
 	Nav, Mobile                       []NavItem
 	SearchURL, Home                   string
 }
@@ -206,6 +207,7 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 	}
 	s := Shell{Scenario: scenario, RangeID: rangeID, Theme: theme, Heading: heading,
 		Live: meta.Live, Hostname: host, Footer: footer, User: meta.User, LogoutCSRF: meta.LogoutCSRF,
+		AssetVer:  assetVersion,
 		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
 	for _, dest := range destinations {

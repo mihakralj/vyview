@@ -19,11 +19,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Heading}} · {{if .Live}}vyview{{else}}vyview demo{{end}}</title>
   <script>{{template "theme-script"}}</script>
-  <link rel="stylesheet" href="/assets/utilities.css">
-  <link rel="stylesheet" href="/assets/app.css">
-  {{if .Live}}<link rel="stylesheet" href="/assets/uplot.css">
-  <script src="/assets/vy-chart.js" defer></script>{{end}}
-  <script src="/assets/app.js" defer></script>
+  <link rel="stylesheet" href="/assets/utilities.css?v={{.AssetVer}}">
+  <link rel="stylesheet" href="/assets/app.css?v={{.AssetVer}}">
+  {{if .Live}}<link rel="stylesheet" href="/assets/uplot.css?v={{.AssetVer}}">
+  <script src="/assets/vy-chart.js?v={{.AssetVer}}" defer></script>{{end}}
+  <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
 </head>
 <body{{if .Live}} data-live="true"{{end}}>
 {{template "icons-sprite"}}
