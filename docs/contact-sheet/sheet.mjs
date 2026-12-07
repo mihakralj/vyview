@@ -105,18 +105,11 @@ for (const slot of slots) {
         icon.setAttribute('aria-hidden', 'true');
         box.append(icon);
       }
-      const link = element('a', 'View on FA ↗');
-      link.className = 'preview';
-      link.href = `https://fontawesome.com/icons/${name}?f=${family}&s=${weight}`;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.setAttribute('aria-label', `Preview ${name} in ${title} (opens a new tab)`);
-      cell.append(label, link);
     } else {
       box.append(publicGlyph(style, name));
-      cell.append(label);
     }
     label.append(radio, box, element('code', name));
+    cell.append(label);
   }
   $('rows').append(row);
   entries.push({ row, slot, search: Object.values(slot).join(' ').toLowerCase() });
@@ -182,10 +175,9 @@ if (kit) {
   const script = element('script');
   script.src = `https://kit.fontawesome.com/${kit}.js`;
   script.crossOrigin = 'anonymous';
-  $('pro-status').textContent = 'Pro previews use the hosted Kit. If a glyph is unavailable, use its Font Awesome link.';
   script.onerror = () => {
     document.documentElement.classList.add('kit-failed');
-    $('pro-status').textContent = 'The Pro Kit did not load. Use the Font Awesome links to compare styles.';
+    $('pro-status').textContent = 'The Font Awesome Kit did not load. Only the local icon previews are available.';
   };
   document.head.append(script);
 }

@@ -56,7 +56,6 @@ code { font: 11px var(--mono); color: var(--muted); }
 .glyph .custom { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; }
 .pro-glyph { font-size: var(--icon-size); }
 .pro-glyph:empty, .kit-failed .pro-glyph { display: none; }
-.preview { font-size: 12px; white-space: nowrap; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #empty, footer { padding: 8px; }
 @media (max-width: 600px) {
