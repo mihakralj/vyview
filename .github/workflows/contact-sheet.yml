@@ -1,0 +1,42 @@
+name: Publish icon contact sheet
+on:
+  push:
+    branches: [main]
+    paths: ['docs/index.html', 'docs/contact-sheet/**', '.github/workflows/contact-sheet.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Stage the public contact sheet
+        env:
+          KIT: ${{ vars.FONTAWESOME_KIT_CODE }}
+        run: |
+          mkdir site
+          cp -R docs/index.html docs/contact-sheet site/
+          if [[ -n "$KIT" ]]; then
+            [[ "$KIT" =~ ^[0-9A-Fa-f]{10}$ ]] || { echo "::error::Set FONTAWESOME_KIT_CODE to a public Kit code, not a credential."; exit 1; }
+            sed -i "s/name=\"fontawesome-kit\" content=\"\"/name=\"fontawesome-kit\" content=\"$KIT\"/" site/index.html
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment

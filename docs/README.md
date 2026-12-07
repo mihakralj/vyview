@@ -8,6 +8,7 @@ The **web interface is strictly read-only by construction**. Alongside the web U
 
 ## Quick Reading Guides
 
+- **Choosing an icon style?** Open the [live contact sheet](https://mihakralj.github.io/vyview/), compare the 260 proposed slots, download your picks, and attach them to a feedback issue. Picks are not sent automatically.
 - **New to vyview?** Start with [Product Overview](architecture/overview.md) and [Information Architecture](ui/information-architecture.md).
 - **Building collectors, SSE, or storage?** Read [System Architecture](architecture/system-architecture.md), [Storage Format (`vyview.ring`)](architecture/storage-format.md), and [Performance & Testing](architecture/performance-and-testing.md).
 - **Designing or implementing UI views?** Read [Design System](ui/design-system.md), [Dashboard Features & Mockups](ui/dashboard-features.md), and the [Page Specifications](ui/pages/README.md).
@@ -29,6 +30,12 @@ The **web interface is strictly read-only by construction**. Alongside the web U
 | [Performance & Testing](architecture/performance-and-testing.md) | LS1046A CPU, RSS, flash-write, payload, and OT/TSN latency budgets, per-collector cost estimates, and CI/soak/MCP write-safety gates. |
 
 ### User Interface & Screen Specifications (`docs/ui/`)
+
+The [contact sheet source](index.html) is separate from the router UI. Preview it with `python3 -m http.server --directory docs` from the repository root. GitHub Pages publishes the sheet from `main` using the **Publish icon contact sheet** workflow (Pages source: **GitHub Actions**).
+
+For inline Pro previews, configure a [hosted Pro Kit](https://fontawesome.com/kits) for Font Awesome 7, **SVG + JS**, with **Sharp Light** and **Sharp Duotone Solid** enabled and the mapped icons included. Restrict its domains to `mihakralj.github.io`. Set the **public 10-character Kit code** as the Actions repository **variable** `FONTAWESOME_KIT_CODE` and run the publish workflow again. Never enter an API key or package token. Without the Kit the sheet links to each exact Pro preview; the public SVGs still render locally.
+
+Edit `contact-sheet/catalog.mjs` to change the mappings. After changing public glyphs, regenerate `contact-sheet/public.svg` with `node scripts/build-contact-sheet.mjs <unpacked @vscode/codicons@0.0.36 directory> <unpacked @fortawesome/fontawesome-free@7.3.1 directory>`. Only Free artwork is included from Font Awesome.
 
 | Document | Scope |
 | --- | --- |

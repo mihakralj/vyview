@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="fontawesome-kit" content="">
+  <title>vyview — Visual Style &amp; Icon Contact Sheet</title>
+  <link rel="stylesheet" href="./contact-sheet/sheet.css">
+  <script type="module" src="./contact-sheet/sheet.mjs"></script>
+</head>
+<body>
+  <header>
+    <h1>vyview <small>// visual &amp; icon contact sheet</small></h1>
+    <div class="controls">
+      <label>Icon size <select id="size"><option>14</option><option selected>16</option><option>20</option></select> px</label>
+      <button id="theme" type="button" aria-pressed="false">Light theme</button>
+    </div>
+  </header>
+  <main>
+    <section aria-labelledby="visuals">
+      <h2 id="visuals">Operational visuals <small>flat square · tabular figures</small></h2>
+      <div class="visuals">
+        <div><h3>Front-panel ports</h3><div class="ports">
+          <div>eth0<b>10G</b><small>Up</small></div>
+          <div>eth1<b>2.5G</b><small>Up</small></div>
+          <div class="warn">eth2<b>1G</b><small>Warn</small></div>
+          <div>eth3<b>SFP+</b><small>Up</small></div>
+          <div class="down">eth4<b>SFP+</b><small>Down</small></div>
+        </div></div>
+        <div><h3>Core telemetry</h3><div class="kpis">
+          <div>FWD RATE<b>6.06M</b><small>pps · 64B</small></div>
+          <div>WG TX/RX<b>4.52G</b><small>Gbps · enc</small></div>
+          <div>CPU / TEMP<b>18% / 54°C</b><small>1.6 GHz</small></div>
+        </div></div>
+        <div><h3>Mirrored throughput</h3>
+          <svg class="chart" viewBox="0 0 320 64" role="img" aria-label="Sample RX and TX throughput mirrored above and below the baseline">
+            <path d="M0 32h320" stroke="currentColor" stroke-dasharray="3 2"/>
+            <path d="M0 28l30-4 30 2 30-12 30 2 30-6 30 2 30 6 30-3 30 4 30-6 20 1" stroke="var(--ok)"/>
+            <path d="M0 36l30 4 30-2 30 10 30-2 30 6 30-2 30-6 30 3 30-4 30 6 20-1" stroke="var(--accent)" stroke-dasharray="5 2"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+    <section aria-labelledby="compare">
+      <h2 id="compare">Compare 260 proposed semantic slots</h2>
+      <div class="intro">
+        <p>Pick one style for any slot. Compare at the size you use on the dashboard. Your picks stay in this browser until you share them.</p>
+        <p id="pro-status">Pro links open the exact icon and style on Font Awesome.</p>
+        <div class="controls">
+          <label>Find <input id="find" type="search" placeholder="Slot, meaning or icon name"></label>
+          <label>Group <select id="group"><option value="">All groups</option></select></label>
+          <label><input id="picks-only" type="checkbox"> My picks only</label>
+          <output id="count" aria-live="polite"></output>
+        </div>
+        <div class="controls">
+          <button type="button" id="download" disabled>Download picks (.md)</button>
+          <a href="https://github.com/mihakralj/vyview/issues/new?title=Icon%20style%20feedback" target="_blank" rel="noopener">Share picks on GitHub ↗</a>
+          <small>Attach the downloaded file to the issue and submit it.</small>
+        </div>
+        <p id="storage-status" role="status"></p>
+      </div>
+      <noscript>Enable JavaScript to compare icons and choose styles.</noscript>
+      <div class="scroll" tabindex="0" role="region" aria-label="Scrollable icon comparison">
+        <table>
+          <caption class="sr">Select one visual style per semantic slot</caption>
+          <thead><tr><th scope="col">Semantic slot</th><th scope="col">VS Code Codicons</th><th scope="col">Font Awesome Free<br>Classic Solid</th><th scope="col">Font Awesome Pro<br>Sharp Light</th><th scope="col">Font Awesome Pro<br>Sharp Duotone Solid</th><th scope="col">vyview SVG<br>Squared · 1.5 stroke</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="empty" hidden>No slots match these filters.</p>
+      </div>
+    </section>
+    <footer>
+      <a href="https://github.com/microsoft/vscode-codicons">Microsoft Codicons 0.0.36</a> and
+      <a href="https://fontawesome.com/license/free">Font Awesome Free 7.3.1 by Fonticons, Inc.</a>:
+      <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, subsetted as SVG symbols.
+      Custom drawings are vyview proposals, not library icons.
+    </footer>
+  </main>
+</body>
+</html>

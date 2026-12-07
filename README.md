@@ -4,6 +4,8 @@
 
 It is **read-only by construction in the web UI** (no mutating HTTP endpoints, no write collectors, no shell execution, and no VyOS HTTP API key required in on-box mode). Alongside the web GUI, an **opt-in MCP interface** lets AI assistants answer operational questions and apply audit-logged configuration changes exclusively through VyOS's native `set → commit-confirm → save` workflow.
 
+Help choose the dashboard's icon style: [compare 260 semantic slots and share your picks](https://mihakralj.github.io/vyview/).
+
 ## Installing on VyOS (Mono Gateway ARM64 & x86_64)
 
 On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), run the installer to download the latest release binary (`arm64` or `amd64`), verify its SHA-256 checksum, set up the hardened `vyview-probe` and `vyview` systemd units, wire VyOS Nginx with HTTP/2 + gzip + unbuffered SSE, and register an upgrade-safe boot hook in `/config/scripts/vyos-postconfig-bootup.script`:

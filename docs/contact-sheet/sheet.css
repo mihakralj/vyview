@@ -1,0 +1,64 @@
+:root {
+  color-scheme: dark;
+  --bg: #181818; --panel: #1f1f1f; --raised: #252526; --line: #444;
+  --text: #ddd; --muted: #aaa; --accent: #6ebfff; --ok: #3fb950; --warn: #d29922; --crit: #f85149;
+  --mono: "IBM Plex Mono", ui-monospace, monospace; --icon-size: 16px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f3; --panel: #fff; --raised: #f8f8f8; --line: #bbb;
+  --text: #1e1e1e; --muted: #555; --accent: #005fb8; --ok: #187534; --warn: #9b6700; --crit: #c72b24;
+}
+@font-face { font-family: "IBM Plex Sans"; src: url("./fonts/IBMPlexSans-Regular.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("./fonts/IBMPlexMono-Regular.woff2") format("woff2"); font-display: swap; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "IBM Plex Sans", system-ui, sans-serif; }
+header, h2 { background: var(--raised); border-bottom: 1px solid var(--line); }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; }
+h1 { margin: 0; font: bold 16px var(--mono); }
+small, output, footer { color: var(--muted); }
+a { color: var(--accent); }
+button, select, input[type="search"] { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 0; padding: 5px 8px; font: inherit; }
+button:not(:disabled), select, label.pick { cursor: pointer; }
+button:disabled { opacity: .55; }
+input { accent-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 1440px; margin: auto; padding: 16px; display: grid; gap: 16px; }
+section { min-width: 0; background: var(--panel); border: 1px solid var(--line); }
+h2 { font-size: 15px; margin: 0; padding: 8px 12px; }
+h2 small { margin-left: 1em; font-weight: normal; }
+h3 { font-size: 13px; font-weight: normal; margin: 0 0 8px; color: var(--muted); }
+.visuals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 1px; background: var(--line); }
+.visuals > div, .intro { background: var(--panel); padding: 12px; }
+.ports, .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; font: 12px/1.5 var(--mono); }
+.kpis { grid-template-columns: repeat(3, 1fr); }
+.ports > div, .kpis > div { background: var(--raised); border: 1px solid var(--line); padding: 5px; }
+.ports > div { border-top: 3px solid var(--ok); }
+.ports .warn { border-top-color: var(--warn); } .ports .down { border-top-color: var(--crit); }
+.ports b, .kpis b { display: block; } .kpis b { font-size: 16px; }
+.chart { width: 100%; height: 64px; fill: none; stroke-width: 1.5; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.intro p { margin: 0 0 6px; } .intro .controls { margin-top: 10px; }
+#storage-status:empty { display: none; }
+.scroll { overflow: auto; max-height: 74vh; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+td, th { text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line); padding: 6px 8px; }
+thead th { background: var(--raised); position: sticky; top: 0; z-index: 2; }
+tbody th { position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 170px; }
+thead th:first-child { left: 0; z-index: 3; }
+tbody th small, tbody th code { display: block; font-weight: normal; }
+code { font: 11px var(--mono); color: var(--muted); }
+.pick { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.pick input { margin: 0; }
+.pick:has(input:checked) { color: var(--accent); }
+.glyph { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; background: var(--raised); border: 1px solid var(--line); }
+.glyph svg { width: var(--icon-size); height: var(--icon-size); fill: currentColor; }
+.glyph .custom { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; }
+.pro-glyph:not(:has(svg[data-icon])) { display: none; }
+.preview { font-size: 12px; white-space: nowrap; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#empty, footer { padding: 8px; }
+@media (max-width: 600px) {
+  main { padding: 8px; }
+  tbody th { min-width: 120px; max-width: 140px; overflow-wrap: anywhere; }
+}
