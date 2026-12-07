@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="fontawesome-kit" content="">
+  <meta name="fontawesome-kit" content="15d71a7c7d">
   <title>vyview — Visual Style &amp; Icon Contact Sheet</title>
   <link rel="stylesheet" href="./contact-sheet/sheet.css">
   <script type="module" src="./contact-sheet/sheet.mjs"></script>
@@ -44,11 +44,12 @@
     <section aria-labelledby="compare">
       <h2 id="compare">Compare 260 proposed semantic slots</h2>
       <div class="intro">
-        <p>Pick one style for any slot. Compare at the size you use on the dashboard. Your picks stay in this browser until you share them.</p>
+        <p>Pick one style for any slot. Scroll across all 16 Pro columns or focus on a family to compare its four weights. Your picks stay in this browser until you share them.</p>
         <p id="pro-status">Pro links open the exact icon and style on Font Awesome.</p>
         <div class="controls">
           <label>Find <input id="find" type="search" placeholder="Slot, meaning or icon name"></label>
           <label>Group <select id="group"><option value="">All groups</option></select></label>
+          <label>Pro columns <select id="family"><option value="">All 16 styles</option></select></label>
           <label><input id="picks-only" type="checkbox"> My picks only</label>
           <output id="count" aria-live="polite"></output>
         </div>
@@ -63,7 +64,7 @@
       <div class="scroll" tabindex="0" role="region" aria-label="Scrollable icon comparison">
         <table>
           <caption class="sr">Select one visual style per semantic slot</caption>
-          <thead><tr><th scope="col">Semantic slot</th><th scope="col">VS Code Codicons</th><th scope="col">Font Awesome Free<br>Classic Solid</th><th scope="col">Font Awesome Pro<br>Sharp Light</th><th scope="col">Font Awesome Pro<br>Sharp Duotone Solid</th><th scope="col">vyview SVG<br>Squared · 1.5 stroke</th></tr></thead>
+          <thead><tr id="columns"><th scope="col">Semantic slot</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <p id="empty" hidden>No slots match these filters.</p>

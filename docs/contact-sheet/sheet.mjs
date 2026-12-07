@@ -2,17 +2,28 @@ import { slots } from './catalog.mjs';
 import { paths } from './custom.mjs';
 
 const $ = id => document.getElementById(id);
-const styles = {
-  codicon: 'VS Code Codicons', free: 'Font Awesome Free Classic Solid',
-  sharp: 'Font Awesome Pro Sharp Light', duotone: 'Font Awesome Pro Sharp Duotone Solid',
-  custom: 'Squared vyview SVG',
-};
+const families = { classic: 'Classic', duotone: 'Duotone', sharp: 'Sharp', 'sharp-duotone': 'Sharp Duotone' };
+const styles = [
+  { key: 'codicon', title: 'VS Code Codicons' },
+  { key: 'free', title: 'Font Awesome Free Classic Solid' },
+  { key: 'custom', title: 'Squared vyview SVG' },
+];
+for (const [family, label] of Object.entries(families)) {
+  for (const weight of ['solid', 'regular', 'light', 'thin']) {
+    // Keep ballots from the original two-column Pro comparison valid.
+    const key = family === 'sharp' && weight === 'light' ? 'sharp' :
+      family === 'sharp-duotone' && weight === 'solid' ? 'duotone' : `${family}-${weight}`;
+    styles.push({ key, family, weight, title: `Font Awesome Pro ${label} ${weight[0].toUpperCase() + weight.slice(1)}` });
+  }
+  $('family').add(new Option(label, family));
+}
+const byKey = new Map(styles.map(style => [style.key, style]));
 const kit = document.querySelector('meta[name="fontawesome-kit"]').content;
 const storageKey = 'vyview.icon-contact-sheet.v1';
 const picks = new Map();
 try {
   for (const [id, style] of Object.entries(JSON.parse(localStorage.getItem(storageKey) ?? '{}'))) {
-    if (slots.some(slot => slot.id === id) && Object.hasOwn(styles, style)) picks.set(id, style);
+    if (slots.some(slot => slot.id === id) && byKey.has(style)) picks.set(id, style);
   }
 } catch (error) {
   $('storage-status').textContent = `Could not restore saved picks (${error.name}). You can still download this ballot.`;
@@ -43,6 +54,15 @@ function publicGlyph(style, name) {
 }
 
 const entries = [];
+for (const { title, family, weight } of styles) {
+  const th = element('th', title);
+  th.scope = 'col';
+  if (family) {
+    th.dataset.family = family;
+    th.dataset.weight = weight;
+  }
+  $('columns').append(th);
+}
 for (const group of new Set(slots.map(s => s.group))) $('group').add(new Option(group, group));
 for (const slot of slots) {
   const row = element('tr');
@@ -59,9 +79,8 @@ for (const slot of slots) {
   };
   heading.append(element('code', slot.id), element('small', slot.group), clear);
   row.append(heading);
-  for (const [style, title] of Object.entries(styles)) {
-    const pro = style === 'sharp' || style === 'duotone';
-    const name = pro ? slot.pro : slot[style];
+  for (const { key: style, title, family, weight } of styles) {
+    const name = family ? slot.pro : slot[style];
     const cell = row.insertCell();
     const label = element('label');
     label.className = 'pick';
@@ -77,9 +96,8 @@ for (const slot of slots) {
     };
     const box = element('span');
     box.className = 'glyph';
-    if (pro) {
-      const family = style === 'sharp' ? 'sharp' : 'sharp-duotone';
-      const weight = style === 'sharp' ? 'light' : 'solid';
+    if (family) {
+      cell.dataset.family = family;
       box.classList.add('pro-glyph');
       if (kit) {
         const icon = element('i');
@@ -129,6 +147,12 @@ function save(id, style) {
 }
 $('find').oninput = filter;
 $('group').onchange = filter;
+$('family').onchange = () => {
+  const family = $('family').value;
+  for (const cell of document.querySelectorAll('#columns [data-family], #rows td[data-family]')) {
+    cell.hidden = family !== '' && cell.dataset.family !== family;
+  }
+};
 $('picks-only').onchange = filter;
 filter();
 
@@ -142,7 +166,7 @@ $('download').onclick = () => {
   const lines = ['# vyview icon style feedback', '', '| Semantic slot | Style | Icon |', '| --- | --- | --- |'];
   for (const slot of slots) {
     const style = picks.get(slot.id);
-    if (style) lines.push(`| ${slot.id} | ${styles[style]} | ${slot[style] ?? slot.pro} |`);
+    if (style) lines.push(`| ${slot.id} | ${byKey.get(style).title} | ${slot[style] ?? slot.pro} |`);
   }
   const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/markdown' }));
   const a = element('a');
@@ -160,7 +184,8 @@ if (kit) {
   script.crossOrigin = 'anonymous';
   $('pro-status').textContent = 'Pro previews use the hosted Kit. If a glyph is unavailable, use its Font Awesome link.';
   script.onerror = () => {
-    $('pro-status').textContent = 'The Pro Kit did not load. Use the Font Awesome links to compare both Pro styles.';
+    document.documentElement.classList.add('kit-failed');
+    $('pro-status').textContent = 'The Pro Kit did not load. Use the Font Awesome links to compare styles.';
   };
   document.head.append(script);
 }

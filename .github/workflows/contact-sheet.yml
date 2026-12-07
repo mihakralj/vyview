@@ -2,7 +2,7 @@ name: Publish icon contact sheet
 on:
   push:
     branches: [main]
-    paths: ['docs/index.html', 'docs/contact-sheet/**', '.github/workflows/contact-sheet.yml']
+    paths: ['docs/index.html', 'docs/contact-sheet/**', 'scripts/check-contact-sheet-kit.cjs', '.github/workflows/contact-sheet.yml']
   workflow_dispatch:
 
 permissions:
@@ -33,10 +33,16 @@ jobs:
           cp -R docs/index.html docs/contact-sheet site/
           if [[ -n "$KIT" ]]; then
             [[ "$KIT" =~ ^[0-9A-Fa-f]{10}$ ]] || { echo "::error::Set FONTAWESOME_KIT_CODE to a public Kit code, not a credential."; exit 1; }
-            sed -i "s/name=\"fontawesome-kit\" content=\"\"/name=\"fontawesome-kit\" content=\"$KIT\"/" site/index.html
+            sed -i -E "s/(name=\"fontawesome-kit\" content=\")[^\"]*/\1$KIT/" site/index.html
           fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Check hosted Kit styles on the published origin
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/check-contact-sheet-kit.cjs "$PAGE_URL"
