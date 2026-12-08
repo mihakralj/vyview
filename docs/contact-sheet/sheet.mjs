@@ -2,7 +2,7 @@ import { slots } from './catalog.mjs';
 import { paths } from './custom.mjs';
 
 const $ = id => document.getElementById(id);
-const families = { classic: 'Classic', sharp: 'Sharp', 'sharp-duotone': 'Sharp Duotone' };
+const families = { classic: 'Classic', sharp: 'Sharp' };
 const styles = [
   { key: 'codicon', title: 'VS Code Codicons' },
   { key: 'free', title: 'Font Awesome Free Classic Solid' },
@@ -10,16 +10,14 @@ const styles = [
   { key: 'carbon', title: 'IBM Carbon' },
   { key: 'custom', title: 'Squared vyview SVG' },
 ];
-// Representative Pro styles; `sharp` and `duotone` keep ballots from the first comparison valid.
-for (const [key, family, weight] of [
-  ['classic-light', 'classic', 'light'],
-  ['sharp-regular', 'sharp', 'regular'],
-  ['sharp', 'sharp', 'light'],
-  ['duotone', 'sharp-duotone', 'solid'],
-]) {
-  styles.push({ key, family, weight, title: `Font Awesome Pro ${families[family]} ${weight[0].toUpperCase() + weight.slice(1)}` });
+for (const [family, label] of Object.entries(families)) {
+  for (const weight of ['solid', 'regular', 'light', 'thin']) {
+    // Sharp Light keeps its original ballot key.
+    const key = family === 'sharp' && weight === 'light' ? 'sharp' : `${family}-${weight}`;
+    styles.push({ key, family, weight, title: `Font Awesome Pro ${label} ${weight[0].toUpperCase() + weight.slice(1)}` });
+  }
+  $('family').add(new Option(label, family));
 }
-for (const [family, label] of Object.entries(families)) $('family').add(new Option(label, family));
 const byKey = new Map(styles.map(style => [style.key, style]));
 const kit = document.querySelector('meta[name="fontawesome-kit"]').content;
 const storageKey = 'vyview.icon-contact-sheet.v1';

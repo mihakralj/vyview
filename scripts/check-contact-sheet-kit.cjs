@@ -13,9 +13,7 @@ async function check(url) {
       const weights = ['solid', 'regular', 'light', 'thin']
       const families = {
         classic: ['fas', 'far', 'fal', 'fat'],
-        duotone: ['fad', 'fadr', 'fadl', 'fadt'],
         sharp: ['fass', 'fasr', 'fasl', 'fast'],
-        'sharp-duotone': ['fasds', 'fasdr', 'fasdl', 'fasdt'],
       }
       const columns = [...document.querySelectorAll('#columns th[data-family]')].map(head => {
         const { family, weight } = head.dataset
@@ -25,7 +23,11 @@ async function check(url) {
         if (boxes.length !== 260) throw new Error(`Expected 260 previews for ${family} ${weight}`)
         return { boxes, family, weight, prefix }
       })
-      if (!columns.length) throw new Error('No Pro columns found')
+      const expected = Object.values(families).flat()
+      const prefixes = columns.map(column => column.prefix)
+      if (prefixes.length !== expected.length || expected.some(prefix => !prefixes.includes(prefix))) {
+        throw new Error(`Expected one Pro column per Kit style (${expected.join(', ')}); found ${prefixes.join(', ')}`)
+      }
       function rendered(box, family, weight, prefix) {
         const svg = box.querySelector(`svg[data-prefix="${prefix}"]`)
         if (svg?.querySelector('path[d]') && svg.getBoundingClientRect().width > 0) return true
@@ -35,7 +37,7 @@ async function check(url) {
         const font = css.fontFamily.split(',')[0].replace(/["']/g, '').toLowerCase()
         const numeric = { solid: '900', regular: '400', light: '300', thin: '100' }[weight]
         if (!font.includes('font awesome') || font.includes('sharp') !== family.includes('sharp') ||
-            font.includes('duotone') !== family.includes('duotone') || css.fontWeight !== numeric ||
+            font.includes('duotone') || css.fontWeight !== numeric ||
             !css.content || /^(none|normal|"")$/.test(css.content)) return false
         return [...document.fonts].some(face => face.status === 'loaded' &&
           face.family.replace(/["']/g, '').toLowerCase() === font &&
