@@ -90,7 +90,7 @@ Every common operational question is answerable in **≤ 3 clicks in the GUI** a
 | **Real-time / TSN no-harm** | Running vyview adds `< X µs` (TBD by hardware measurement) to p99 forwarding latency and jitter under load |
 | **Memory (RSS)** | `< 40 MB` (`GOMEMLIMIT=40MiB`) after 72-hour soak, slope `< 1 MB/day` |
 | **Flash writes** | Batched rollups only; `< 50 MB/day` host writes measured over 7 days |
-| **Update latency** | `< 1.5 s` end-to-end (`200 ms` live fast loop, `60 fps` `<vy-chart>` interpolation) |
+| **Update latency** | `< 1.5 s` end-to-end (`200 ms` live fast loop; up to `60 fps` `<vy-chart>` interpolation when motion is allowed) |
 | **MRP ring visibility** | `< 2 s` from ring open/closed to UI & timeline; `100%` of state changes captured vs. `bridge mrp` |
 | **PTP / time sync** | Clock offset & sync state displayed at `1 s` cadence when present (verified vs. `pmc`/`phc2sys`) |
 | **OT asset discovery** | `≥ 95%` of devices on directly connected segments discovered on test network |

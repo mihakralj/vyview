@@ -30,7 +30,7 @@ Dataplane / Acceleration
 
 - **One Truth, Single Split Bar:** Never repeat the same flow counts across KPI tiles, "At a glance", and "Records". Use **one split HW/SW proportion bar** (not two mirrored bars) and always disambiguate whether an offload percentage counts **flows, packets, or bytes**.
 - **HW vs. SW Time-Series Chart:** Stacked time-series chart splitting hardware-accelerated vs. software-path flows/bytes with Y-axis values and time labels.
-- **Queues, Buffer Pools & Shunts:** Display CEETM queue heatmaps and BMan buffer-pool occupancy as `%` bars with clear thresholds (`< 30%` warn, `< 15%` critical), paired with a plain-language one-line explanation for `"Suricata shunt"`.
+- **Queues, Buffer Pools & Shunts:** Display CEETM queue heatmaps and BMan buffer-pool occupancy as `%` bars with units and a monotonic sequential fill scale for magnitude. Show threshold status independently with a status icon/shape and readable label (for example, `< 30%` warn, `< 15%` critical); do not encode health a second time in the magnitude fill. Pair this with a plain-language one-line explanation for `"Suricata shunt"`.
 - **"Why Flows Aren't Offloaded" Breakdown:** Lists top software-path flows with concrete reasons (e.g., short-lived UDP below `hardware-offload-delay 500 ms`, unsupported L4/ALG helper, initial TCP handshake).
 - **AF_XDP & OT/TSN Recognition:** Shows interfaces/queues running XDP or `AF_XDP ZC` zero-copy sockets and recognizes industrial real-time / TSN stacks and L2/IP protocols: **EtherCAT** (L2), **PROFINET (RT/IRT)** (L2/TSN), **OPC UA over TSN (FX/PubSub)**, **EtherNet/IP (CIP / CIP Sync)**, **CC-Link IE TSN**, **IEC/IEEE 60802**, and **Modbus TCP**.
 

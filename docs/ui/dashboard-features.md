@@ -1,6 +1,6 @@
 # Dashboard Features, Cross-Page Widgets & Mockups
 
-> Covers shared interactive behaviors, `60 fps` live charting, time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M16`).
+> Covers shared interactive behaviors, live charting (up to `60 fps` when motion is allowed), time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M16`).
 
 ---
 
@@ -11,14 +11,15 @@ The server owns all data and HTML rendering; the browser holds only ephemeral in
 - **Global Search & Command Palette (`Ctrl/Cmd-K`):** Cross-entity search across interfaces, clients, routes, rules, VPN peers, config paths, and VyOS CLI commands (`show interfaces`), with keyboard navigation and `< 50 ms` p95 response target.
 - **Shared Time Range & Comparison:** Preset windows (`5 m`, `1 h`, `24 h`, `7 d`, `30 d`, `90 d`) plus custom absolute `[from, to]`, mirrored in the URL (`?range=24h`). Supports previous-period comparison overlays (`?cmp=1`), shared event annotation markers, synchronized crosshairs (`cursor.sync.key = page`), and brush-to-zoom.
 - **Live & Pause:** Live streaming is enabled by default. Pressing `Space` or clicking Pause sets `$live=false`; the server patches only `#pending` counts while paused and sends one clean snapshot upon resume. A local `1 s` client ticker flags widgets stale when `age > 2 × cadence`.
-- **`60 fps` Live Charts (`<vy-chart>` + uPlot):** Decouples smooth `60 fps` `requestAnimationFrame` X-axis scrolling (`250–300 ms` jitter buffer + leading-edge interpolation) from the `200 ms` (5 Hz) telemetry tick. Rolled-up tiers render the sustained `avg` line with a translucent `max` peak envelope and optional hour-of-week anomaly bands.
+- **Live chart flow (`<vy-chart>` + uPlot):** Advance the visible time window from elapsed time on the browser's animation clock (`requestAnimationFrame`, target `60 fps`), not from sample arrivals. At `5 Hz`, a `200 ms` interval should pass in roughly 12 small advances on a 60 Hz display, not one jump. Use the `250–300 ms` jitter buffer to reveal the line between known samples. Interpolation is visual only: preserve measured timestamps and values for inspection and export, never extend the line past the last measurement, and leave missing intervals as gaps. Rolled-up tiers retain the `avg` line, `max` envelope, and optional anomaly bands.
+- **Display modes:** Wall/kiosk uses the same continuous flow as the dashboard. With system or application reduced motion enabled, redraw in place on receipt of data without interpolating or animated scrolling. In either mode, Pause freezes the time window and trace; resume from the current snapshot without playing back the backlog.
 - **Exports, Deep Links & Kiosk:** Copy-as-VyOS-CLI buttons, CSV/JSON/PNG widget export, URL-shareable drawer selections (`?sel=`), saved views (JSON import/export), keyboard shortcut sequences, kiosk rotation mode, and installable offline PWA shell.
 
 ### Time-Range to Storage-Tier Mapping
 
 | Requested Window | Storage Tier | Resolution | Notes |
 | --- | --- | --- | --- |
-| `≤ 6 min` (`2 m` / `5 m` live) | **T0** (RAM) | `200 ms` (5 Hz) | Streamed live, `60 fps` interpolated in `<vy-chart>` |
+| `≤ 6 min` (`2 m` / `5 m` live) | **T0** (RAM) | `200 ms` (5 Hz) | Streamed live; up to `60 fps` interpolated in `<vy-chart>` when motion is allowed |
 | `≤ 24 h` (`15 m`, `1 h`, `6 h`, `24 h`) | **T1** (`tmpfs`) | `5 s` | Seamless fallback to `T2` across reboot gaps or in compact profile beyond `2 h 51 m` |
 | `≤ 14 d` (`7 d`, `14 d`) | **T2** (`vyview.ring`) | `60 s` | `300 s` up to `7 d` in compact profile |
 | `≤ 90 d` (`30 d`, `90 d`) | **T3** (`vyview.ring`) | `300 s` | Warmed into bounded `≤ 4 MiB` RAM query cache on read |
@@ -34,7 +35,7 @@ The server owns all data and HTML rendering; the browser holds only ephemeral in
 | --- | --- |
 | **Source Chip** | Present on every widget; shows the copyable VyOS CLI equivalent, collection mechanism badge (`netlink`, `/proc`, `vtysh`, socket), cadence, last success time, and parser version. |
 | **KPI Card** | Displays headline value (`tabular-nums`), unambiguous unit/label, period delta, inline SVG sparkline, and 5-state status badge (color + icon + text). |
-| **Time-Series Chart (`<vy-chart>`)** | Synchronized cursor across page charts, event annotations, dashed threshold lines, anomaly band toggle, and an accessible HTML data-table alternative. |
+| **Time-Series Chart (`<vy-chart>`)** | Synchronized cursor across page charts, event annotations, dashed threshold lines, anomaly band toggle, and an accessible HTML data-table alternative with a concise summary of measured values. |
 | **Virtualized Table** | Sticky header, fixed row height (`+10` overscan), server-side filtering and sorting above `2,000` rows, persisted column chooser. |
 | **Right-Hand Detail Drawer** | Opens on the right on desktop (full-screen sheet on mobile) with independent shareable URL (`?sel=<entity_id>`), trapped focus, `Escape` to close, labelled fields, embedded trend chart, and no Copy button on empty (`—`) or `[REDACTED]` values. |
 

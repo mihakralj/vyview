@@ -36,7 +36,7 @@ sudo bash /config/user-data/vyview/install.sh --uninstall
 | **1. `/usr/bin/vyview`** | Single static Go binary (`go:embed`ded HTML templates, UnoCSS, Font Awesome SVG sprite, Datastar ES module, uPlot, lazy ECharts, WOFF2 fonts, offline docs). Invoked as two hardened systemd units from the same binary: `vyview web` (unprivileged, zero capabilities) and `vyview probe` (`CAP_NET_ADMIN` read-only helper over a UNIX socket). |
 | **2. `/usr/lib/live/mount/persistence/vyview/vyview.ring`** | Single pre-allocated, fixed-size **multi-ring binary datastore** stored directly on VyOS's underlying physical persistence mount outside OverlayFS and `/config` (auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path` for external USB). Survives all image upgrades without bloating `/config` backups; holds the series catalog, time-major rollup rings (`60 s × 14 d`, `5 min × 90 d`, `1 h × 2 y` — or compact `5 min × 7 d`, `1 h × 1 y`), circular event/alert/probe ring, and optional clean-shutdown snapshot of the `5 s` hot ring. |
 
-Live `200 ms` (5 Hz) rings (`~1.5 MiB`, `60 fps` interpolated in `<vy-chart>`) and the `5 s` hot tier (`tmpfs`) live strictly in RAM to protect eMMC/SD flash endurance while keeping live charts fluid.
+Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-chart>` when motion is allowed) and the `5 s` hot tier (`tmpfs`) live strictly in RAM to protect eMMC/SD flash endurance while keeping live charts fluid.
 
 ## Core Technology Stack
 
@@ -53,7 +53,7 @@ Live `200 ms` (5 Hz) rings (`~1.5 MiB`, `60 fps` interpolated in `<vy-chart>`) a
 | Resident memory (`VmRSS`) | `< 40 MB` (`GOMEMLIMIT=40MiB`) | `~30.1 MB` |
 | Flash writes (host) | `< 50 MB/day` | `~28–32 MB/day` full / `< 5 MB/day` compact |
 | First contentful paint (LAN, warm / cold) | `< 300 ms` / `< 600 ms` | Initial payload `~140 KB` brotli (`~70 KB` system fonts) |
-| Counter change to DOM latency | `< 1.5 s` | `200 ms` fast loop + `60 fps` interpolation |
+| Counter change to DOM latency | `< 1.5 s` | `200 ms` fast loop + up to `60 fps` interpolation when motion is allowed |
 | Accessibility | WCAG 2.2 AA | `0` serious/critical `axe-core` violations |
 
 ## Local Frontend Demo

@@ -79,14 +79,16 @@ Sixteen categorical tokens (`--chart-1` through `--chart-16`) cover dense router
 
 ### Sequential Heatmap Scale (CPU Cores, CEETM Queues & Load)
 
-| Token | Dark | Light | Utilization Band |
+| Token | Dark | Light | Utilization band |
 | --- | --- | --- | --- |
-| `--heat-0` | `#16213A` | `#F1F5F9` | `0%` / Idle |
-| `--heat-1` | `#164E63` | `#CFFAFE` | `1–20%` Low |
-| `--heat-2` | `#0E7490` | `#67E8F9` | `21–45%` Moderate |
-| `--heat-3` | `#10B981` | `#34D399` | `46–70%` Active / Healthy |
-| `--heat-4` | `#F59E0B` | `#F59E0B` | `71–85%` Elevated / Warn |
-| `--heat-5` | `#F0573A` | `#DC2626` | `> 85%` Saturated / Critical |
+| `--heat-0` | `#4C7285` | `#798F9C` | `0%` / Idle |
+| `--heat-1` | `#4C7B90` | `#728C9B` | `1–20%` |
+| `--heat-2` | `#5B91A5` | `#5F7F90` | `21–45%` |
+| `--heat-3` | `#70AFC2` | `#4D7184` | `46–70%` |
+| `--heat-4` | `#8CCCDD` | `#3A6278` | `71–85%` |
+| `--heat-5` | `#B8E8F1` | `#28536C` | `> 85%` |
+
+Heatmap fill encodes **magnitude only**, using the ordered utilization bands and a legend with units. Within each theme, perceived lightness must change monotonically across the scale; every fill maintains at least `3:1` contrast against `--surface-2`, and any text over a fill maintains `4.5:1` contrast. Fill must not also imply health: show threshold status separately with a status icon or shape and a readable label in the cell's accessible name or adjacent detail. Distinguish missing or unavailable readings from a measured `0%`; never render unknown data as idle. Keep ordinary categorical chart series on the categorical palette above rather than using this scale.
 
 ---
 
@@ -127,13 +129,15 @@ The project's **Font Awesome Pro Kit** (`15d71a7c7d`, see [`.font-awesome.md`](.
 
 ---
 
-## 6. Tables, Units & Motion
+## 6. Tables, Units, Motion & Input
 
 - **Data tables:** Sticky headers, virtual scrolling (`+10` overscan rows) for large sets, server-side filtering/sorting above `2,000` rows, persisted column visibility, and structured validated filters. Omit unnecessary filter/sort toolbars on tiny static tables (e.g., 5-row SFP DOM telemetry).
+- **Touch and focus:** On touch layouts, primary mobile navigation items, drawer-close controls, and icon-only actions provide a hit area of at least `44 × 44 CSS px`; the visible icon may remain `16–20 px`, with padding providing the target. Preserve a clear visible keyboard-focus indicator and do not make focus depend on color alone.
 - **Formatting & units:**
   - Rates: SI bits/s (`Mb/s`, `Gb/s`) with user byte toggle in Settings
   - Traffic volume: SI bytes (IEC toggle available)
   - Memory & storage: IEC (`MiB`, `GiB`)
   - Latency: `ms` / `µs`; optical power: `dBm`; temperatures: `°C` (with `°F` toggle)
   - Timestamps: Full date + time + timezone (`24 h` default, configurable) across Configuration, Logs, Diagnostics, and Events
-- **Motion & accessibility:** Interactive transitions are `150–200 ms`. **Live telemetry updates never animate or flash** (avoiding visual noise on dashboards and wall displays). `prefers-reduced-motion` and kiosk mode disable all transitions.
+- **Live chart motion:** On dashboards and wall/kiosk displays, the live time axis moves continuously at a steady speed between samples. A new timestamp adds data; it must not restart the scroll, shift the trace by one sample, or ease the whole plot into position. Numeric readouts update without flashing or tweening.
+- **Motion preferences:** Either the system preference (`prefers-reduced-motion: reduce`) or the Reduced motion setting disables animated scrolling, interpolation, and UI transitions. The chart still updates in place as samples arrive; Pause is a separate control. Kiosk mode suppresses decorative transitions, not live chart flow. Elsewhere, direct interactions may use `150–200 ms` transitions.

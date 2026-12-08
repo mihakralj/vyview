@@ -43,7 +43,7 @@ Edit `contact-sheet/catalog.mjs` to change the mappings. After changing public g
 | --- | --- |
 | [Information Architecture](ui/information-architecture.md) | Collapsible left activity rail, breadcrumbs, `Ctrl/Cmd-K` palette, desktop drawers, 17-section inventory, and URL/state contract. |
 | [Design System](ui/design-system.md) | Color tokens, typography (`IBM Plex Sans` / `IBM Plex Mono`), iconography (`Font Awesome Pro 7.3.1 Sharp Light` from the project Pro Kit + Free fallback), flat square geometry, tables, units, and WCAG 2.2 AA motion. |
-| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, `60 fps` `<vy-chart>` interpolation, time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M16`). |
+| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M16`). |
 | [Page Specifications](ui/pages/README.md) | Standardized specifications for all 18 operational pages (`01-overview.md` through `18-redundancy.md`), including common loading/empty/stale/error rules. |
 
 ### Planning (`docs/`)

@@ -6,7 +6,7 @@
 
 ## Layout & Key Views
 
-- **Resources Tab:** Router hardware/model identity, uptime, per-core CPU heatmap (`200 ms` fast loop), load average and Linux PSI (`/proc/pressure/*`), memory breakdown, **TMP431 sensors** (explicitly labelled CPU, PCB, SFP+ `hwmon` temperatures and fan RPM), and top-10 processes by CPU/RSS (collected only while tab is open; strictly no kill/signal actions).
+- **Resources Tab:** Router hardware/model identity, uptime, per-core CPU heatmap (`200 ms` fast loop; sequential fill encodes utilization magnitude and threshold status is separately labelled), load average and Linux PSI (`/proc/pressure/*`), memory breakdown, **TMP431 sensors** (explicitly labelled CPU, PCB, SFP+ `hwmon` temperatures and fan RPM), and top-10 processes by CPU/RSS (collected only while tab is open; strictly no kill/signal actions).
 - **Storage & Images Tab (No Magic Numbers, No Generic Records Block):**
   - **eMMC Wear & Health:** Framed unambiguously as **"eMMC wear"** (`%` worn) and **"Remaining life"** with visual bars translating all three `EXT_CSD` registers into plain language:
     - **Wear Type A (MLC/SLC)** and **Wear Type B:** translate hex `0x01`–`0x0B` (e.g., `0x03` → `"20–30% worn (70–80% life remaining)"`), early advisory warning at `> 50%` worn (`≥ 0x06`), high warning at `≥ 0x08`.

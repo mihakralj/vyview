@@ -22,7 +22,7 @@ Every tier is an exact integer multiple of the tier below (`200 ms × 25 = 5 s`,
 
 | Tier | Step ($\Delta t$) | Fan-In | Slots ($N$) | Span / Windows Served | Series Class | Location | Size |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **T0 Live** | `200 ms` (5 Hz) | Base tick | `2,048` | `6 m 50 s` (live 2 m / 5 m at 60 fps) | Core (`≤ 192`, `float32`) | Process RAM (contiguous 4 KiB slab) | `~1.5 MiB` |
+| **T0 Live** | `200 ms` (5 Hz) | Base tick | `2,048` | `6 m 50 s` (live 2 m / 5 m; up to 60 fps chart interpolation when motion is allowed) | Core (`≤ 192`, `float32`) | Process RAM (contiguous 4 KiB slab) | `~1.5 MiB` |
 | **T1 Hot** | `5 s` | `25 × T0` | `17,280` | `24 h` (15 m / 1 h / 6 h / 24 h) | Core (`≤ 192`, `min/avg/max/p95`) | RAM / `tmpfs` (`/run/vyview/hot.ring`) | `~50 MiB` *(in `tmpfs`)* |
 | **T2 Warm** | `60 s` | `12 × T1` | `20,160` | `14 d` (1 h – 14 d) | All (`≤ 760`) | `vyview.ring` (Region 3) | `236.25 MiB` full / `157.50 MiB` lean |
 | **T3 Cool** | `300 s` | `5 × T2` | `25,920` | `90 d` (30 d / 90 d) | All (`≤ 760`) | `vyview.ring` (Region 4) | `303.75 MiB` full / `202.50 MiB` lean |
