@@ -142,6 +142,17 @@ All frontend assets are built at CI time, content-hashed (`/a/<hash>.<ext>`), pr
 | **Typography** | Self-hosted WOFF2 Latin subsets (**IBM Plex Sans** + **IBM Plex Mono**) | Local WOFF2 fonts with `tabular-nums`. Optional `-tags systemfonts` drops initial payload from `~139.8 KB` to `~69.8 KB` (budget `< 150 KB`). | `46.0 KB` + `24.0 KB` *(opt.)* |
 | **PWA shell** | Manifest + minimal `sw.js` | Caches immutable hashed assets only (never live data/SSE); network-first HTML with offline fallback. | `3.0 KB` + `1.6 KB` *(lazy)* |
 
+### Go JMA Smoothing Primitive
+
+[`internal/smooth`](../../internal/smooth/jma.go) implements QuanTAlib's streaming JMA in pure Go for derived chart series. The primitive is available but **not yet connected to chart delivery**; raw collection, storage, alerts, readouts, and exports remain unchanged. Start with `smooth.NewJMA(8, -100)` for light smoothing of uniformly sampled `5 Hz` data; period is measured in samples, not seconds.
+
+- **API:** `NewJMA(period, phase int) (*JMA, error)`, `Update(value float64) (float64, error)`, and `Reset()`. Period must be at least `1`; phase clamps to `[-100, 100]`. The first sample seeds the output; subsequent samples build the adaptive history. Use one instance per series, owned by one goroutine.
+- **Bounded work:** The exact estimator uses a `10`-sample deviation mean and a fixed `128`-sample volatility distribution, averaging sorted ranks `32–96` once full. Incremental rank maps and trimmed-sum boundary deltas avoid per-sample sorting; the sum is refreshed every `1,024` replacements to limit floating-point drift. Updates allocate nothing and use constant memory and work relative to period and stream length. Rank maintenance can move up to `127` entries; it would be linear in window size if that fixed window were made configurable.
+- **Data fidelity:** Feed each new measured sample once, before presentation downsampling—not once per animation frame. Keep smoothed output separate from measured values and retain raw access for spikes. `Update` rejects NaN/Inf without advancing state; callers must handle the error and preserve the gap. Reset at gaps, counter resets, or cadence changes. Arithmetic overflow is reported and resets history. Any physical-range clamp belongs only on displayed output, not on recursive filter state. Smoothing does not replace the browser's continuous time-axis flow.
+- **Reference:** Adapted from [QuanTAlib JMA](https://github.com/mihakralj/QuanTAlib/blob/c6ffb9f48731211c8240b58ce462bae430923843/lib/trends_IIR/jma/Jma.cs) under its [Apache-2.0 license](../../internal/smooth/LICENSE). Checked-in C# output fixtures cover startup, ring wrap, sum refresh, multiple periods and phases. The Go tests also compare the incremental volatility estimator with an independent full-sort oracle.
+
+Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench BenchmarkJMAUpdate -benchmem` for parity and streaming-cost checks. Benchmarks include periods `8`, `1,000`, and `1,000,000`; measurements on a development machine do not establish the Cortex-A72 budget.
+
 ### SSE Hub & Transport Guarantees
 - **HTTP/2 over TLS** avoids HTTP/1.1's 6-connection-per-host SSE ceiling (`≤ 8` streams/session, `≤ 32` global).
 - **No compression on `text/event-stream`** (prevents proxy/buffer flush stalls; live Overview deltas are ~5–10 KB/s). Static assets serve pre-compressed `.br`/`.gz`.
