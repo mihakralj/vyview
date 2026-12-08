@@ -107,9 +107,10 @@ vyview embeds **IBM Plex Sans** (1.3.6) and **IBM Plex Mono** (2.5.0) locally as
 
 ## 4. Iconography
 
-Icons are delivered as a single build-time subsetted SVG `<symbol>` sprite (`~64` symbols) with zero runtime Font Awesome JavaScript or webfonts:
-- **Private builds (`-tags fapro`):** Licensed **Font Awesome Pro 7.3.1 Sharp Light** (`fa-sharp fa-light`) across navigation, status badges, KPIs, and chrome.
-- **Public / upstream VyOS builds (default):** **Font Awesome Free 7.x** fallback sprite mapping every Pro-only glyph 1:1 onto Free symbols using identical IDs, preserving required `NOTICE` attribution.
+The project's **Font Awesome Pro Kit** (`15d71a7c7d`, see [`.font-awesome.md`](../../.font-awesome.md)) is the icon source of record. Icons are delivered as a single build-time subsetted SVG `<symbol>` sprite (`~64` symbols) with zero runtime Font Awesome JavaScript or webfonts. The router never loads the hosted Kit:
+- **Private builds (`-tags fapro`):** Licensed **Font Awesome Pro 7.3.1 Sharp Light** (`fa-sharp fa-light`) from the Kit across navigation, status badges, KPIs, and chrome.
+- **Public / upstream VyOS builds (default):** **Font Awesome Free 7.x** fallback sprite mapping every Pro-only glyph 1:1 onto Free symbols using identical IDs, preserving required `NOTICE` attribution. Free glyphs are heavier and differ in shape, so review visual design against a `-tags fapro` build or the [icon contact sheet](https://mihakralj.github.io/vyview/).
+- The Kit offers 16 styles: **Classic, Duotone, Sharp, and Sharp Duotone**, each in **Solid, Regular, Light, and Thin**. Compare them on the contact sheet, but use only one style in the router UI (currently Sharp Light).
 - Never mix Classic and Sharp icon families on the same surface.
 
 ---

@@ -33,7 +33,7 @@ The **web interface is strictly read-only by construction**. Alongside the web U
 
 The [contact sheet source](index.html) is separate from the router UI. Preview it with `python3 -m http.server --directory docs` from the repository root. GitHub Pages publishes the sheet from `main` using the **Publish icon contact sheet** workflow (Pages source: **GitHub Actions**).
 
-The sheet uses a [hosted Pro Kit](https://fontawesome.com/kits) for **Classic, Duotone, Sharp, and Sharp Duotone**, each in **Solid, Regular, Light, and Thin**. All 16 are individually selectable; the family filter narrows the columns without discarding picks. Allow `mihakralj.github.io` in the Kit's domain settings and include the mapped icons. The default **public Kit code** is in `docs/index.html`; the optional Actions repository variable `FONTAWESOME_KIT_CODE` overrides it at publish time. Never use an API key or package token here. If the Kit is unavailable, the local public SVGs still render.
+The sheet loads the project's hosted [Pro Kit](https://fontawesome.com/kits), the same Kit that private router builds subset at build time (the router itself never loads Kit JavaScript). It previews **Classic, Duotone, Sharp, and Sharp Duotone**, each in **Solid, Regular, Light, and Thin**. All 16 are individually selectable; the family filter narrows the columns without discarding picks. Allow `mihakralj.github.io` in the Kit's domain settings and include the mapped icons. The default **public Kit code** is in `docs/index.html`; the optional Actions repository variable `FONTAWESOME_KIT_CODE` overrides it at publish time. Never use an API key or package token here. If the Kit is unavailable, the local public SVGs still render.
 
 After deployment, the workflow checks the actual Pro glyphs in a browser on the Pages origin. Its run summary reports the render count for each style, rather than assuming every style offered by a subscription is enabled in the Kit.
 
@@ -42,7 +42,7 @@ Edit `contact-sheet/catalog.mjs` to change the mappings. After changing public g
 | Document | Scope |
 | --- | --- |
 | [Information Architecture](ui/information-architecture.md) | Collapsible left activity rail, breadcrumbs, `Ctrl/Cmd-K` palette, desktop drawers, 17-section inventory, and URL/state contract. |
-| [Design System](ui/design-system.md) | Color tokens, typography (`IBM Plex Sans` / `IBM Plex Mono`), iconography (`Font Awesome Pro 7.3.1 Sharp Light` + Free fallback), flat square geometry, tables, units, and WCAG 2.2 AA motion. |
+| [Design System](ui/design-system.md) | Color tokens, typography (`IBM Plex Sans` / `IBM Plex Mono`), iconography (`Font Awesome Pro 7.3.1 Sharp Light` from the project Pro Kit + Free fallback), flat square geometry, tables, units, and WCAG 2.2 AA motion. |
 | [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, `60 fps` `<vy-chart>` interpolation, time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M16`). |
 | [Page Specifications](ui/pages/README.md) | Standardized specifications for all 18 operational pages (`01-overview.md` through `18-redundancy.md`), including common loading/empty/stale/error rules. |
 

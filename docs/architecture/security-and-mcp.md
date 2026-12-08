@@ -79,7 +79,9 @@ vyview includes two built-in read-only audit checklists surfaced directly in the
 ## 7. Font Awesome Pro 7.3.1 Dual-Pack Licensing Controls
 
 - **Pinned version:** Font Awesome `7.3.1` locked in build manifests; `icons.provenance.json` emitted per build.
+- **Source of record:** the project's Font Awesome Pro Kit (`15d71a7c7d`). Router glyphs must be in the Kit before they enter the sprite manifest (`scripts/build-icons.js`). The Kit code is a public identifier and may be committed. The `FA_API_TOKEN`/`fa login` credential and any npm package token must stay out of the repository, logs, and public workflows.
+- **Build time only:** Pro SVGs are subsetted into the embedded sprite. The router never loads `kit.fontawesome.com` or other external scripts, and its CSP admits no third-party script origins. The hosted Kit JavaScript is used only by the GitHub Pages icon contact sheet, restricted to `mihakralj.github.io` in the Kit's domain settings.
 - **Dual pack with identical SVG symbol IDs:**
-  - **Private builds (`-tags fapro`):** Font Awesome Pro 7.3.1 **Sharp Light** (`fa-sharp fa-light`), generated locally or via private CI secret token into gitignored `internal/demo/pro_templates/`.
-  - **Public / upstream VyOS builds (default):** Font Awesome Free 7.x fallback sprite mapping every Pro-only glyph 1:1 onto Free glyphs with required `NOTICE` attribution.
+  - **Private builds (`-tags fapro`):** Font Awesome Pro 7.3.1 **Sharp Light** (`fa-sharp fa-light`) from the Kit, generated locally or via private CI secret token into gitignored `internal/demo/pro_templates/`.
+  - **Public / upstream VyOS builds (default):** Font Awesome Free 7.x fallback sprite mapping every Pro-only glyph 1:1 onto Free glyphs with required `NOTICE` attribution. Pro artwork is not redistributed, so these builds intentionally look different.
 - **Leak guard:** `.gitignore` excludes Pro SVGs, `icons.provenance.json`, and `.npmrc`. CI fails any public build referencing Pro SVG path hashes, `@fortawesome/pro-*`, or `-tags fapro`.

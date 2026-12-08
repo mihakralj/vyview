@@ -10,7 +10,7 @@
 
 - **Web GUI is strictly read-only by construction:** There are no mutating web endpoints, no shell access, and no secret reveal controls.
 - **Opt-in MCP interface for AI assistants:** Alongside the read-only web UI, an opt-in Model Context Protocol (MCP) interface lets AI assistants answer operational questions in a single prompt, run gated on-demand diagnostics (`ping`/`traceroute`), and perform audit-logged configuration changes exclusively through VyOS's native `set → commit-confirm → save` workflow.
-- **Self-contained embedded footprint:** One static Go binary (`CGO_ENABLED=0`) plus one pre-allocated multi-ring data file (`vyview.ring`), powered by Datastar, UnoCSS, Font Awesome Pro Sharp Light (with Free fallback), IBM Plex Sans/Mono, and uPlot.
+- **Self-contained embedded footprint:** One static Go binary (`CGO_ENABLED=0`) plus one pre-allocated multi-ring data file (`vyview.ring`), powered by Datastar, UnoCSS, Font Awesome Pro Sharp Light from the project Pro Kit (with Free fallback), IBM Plex Sans/Mono, and uPlot.
 - **Hardware targets:** Reference platform is the **NXP LS1046A "Mono Gateway"** (4× Cortex-A72, `arm64`, Linux 6.18, VyOS 1.5/rolling, eMMC/SD flash), with full functional and CI parity on stock `x86_64` VyOS. Optional platform modules declare capabilities and degrade gracefully when absent.
 
 ---
