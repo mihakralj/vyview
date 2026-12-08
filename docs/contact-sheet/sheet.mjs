@@ -2,28 +2,36 @@ import { slots } from './catalog.mjs';
 import { paths } from './custom.mjs';
 
 const $ = id => document.getElementById(id);
-const families = { classic: 'Classic', duotone: 'Duotone', sharp: 'Sharp', 'sharp-duotone': 'Sharp Duotone' };
+const families = { classic: 'Classic', sharp: 'Sharp', 'sharp-duotone': 'Sharp Duotone' };
 const styles = [
   { key: 'codicon', title: 'VS Code Codicons' },
   { key: 'free', title: 'Font Awesome Free Classic Solid' },
+  { key: 'tabler', title: 'Tabler Icons' },
+  { key: 'carbon', title: 'IBM Carbon' },
   { key: 'custom', title: 'Squared vyview SVG' },
 ];
-for (const [family, label] of Object.entries(families)) {
-  for (const weight of ['solid', 'regular', 'light', 'thin']) {
-    // Keep ballots from the original two-column Pro comparison valid.
-    const key = family === 'sharp' && weight === 'light' ? 'sharp' :
-      family === 'sharp-duotone' && weight === 'solid' ? 'duotone' : `${family}-${weight}`;
-    styles.push({ key, family, weight, title: `Font Awesome Pro ${label} ${weight[0].toUpperCase() + weight.slice(1)}` });
-  }
-  $('family').add(new Option(label, family));
+// Representative Pro styles; `sharp` and `duotone` keep ballots from the first comparison valid.
+for (const [key, family, weight] of [
+  ['classic-light', 'classic', 'light'],
+  ['sharp-regular', 'sharp', 'regular'],
+  ['sharp', 'sharp', 'light'],
+  ['duotone', 'sharp-duotone', 'solid'],
+]) {
+  styles.push({ key, family, weight, title: `Font Awesome Pro ${families[family]} ${weight[0].toUpperCase() + weight.slice(1)}` });
 }
+for (const [family, label] of Object.entries(families)) $('family').add(new Option(label, family));
 const byKey = new Map(styles.map(style => [style.key, style]));
 const kit = document.querySelector('meta[name="fontawesome-kit"]').content;
 const storageKey = 'vyview.icon-contact-sheet.v1';
 const picks = new Map();
 try {
+  let retired = 0;
   for (const [id, style] of Object.entries(JSON.parse(localStorage.getItem(storageKey) ?? '{}'))) {
     if (slots.some(slot => slot.id === id) && byKey.has(style)) picks.set(id, style);
+    else retired++;
+  }
+  if (retired) {
+    $('storage-status').textContent = `${retired} saved ${retired === 1 ? 'pick uses a style' : 'picks use styles'} no longer shown. Pick again to replace ${retired === 1 ? 'it' : 'them'}.`;
   }
 } catch (error) {
   $('storage-status').textContent = `Could not restore saved picks (${error.name}). You can still download this ballot.`;

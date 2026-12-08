@@ -17,17 +17,15 @@ async function check(url) {
         sharp: ['fass', 'fasr', 'fasl', 'fast'],
         'sharp-duotone': ['fasds', 'fasdr', 'fasdl', 'fasdt'],
       }
-      const columns = []
-      for (const [family, prefixes] of Object.entries(families)) {
-        for (const [n, prefix] of prefixes.entries()) {
-          const weight = weights[n]
-          const head = document.querySelector(`#columns th[data-family="${family}"][data-weight="${weight}"]`)
-          if (!head) throw new Error(`Missing column: ${family} ${weight}`)
-          const boxes = [...document.querySelectorAll(`#rows td:nth-child(${head.cellIndex + 1}) .pro-glyph`)]
-          if (boxes.length !== 260) throw new Error(`Expected 260 previews for ${family} ${weight}`)
-          columns.push({ boxes, family, weight, prefix })
-        }
-      }
+      const columns = [...document.querySelectorAll('#columns th[data-family]')].map(head => {
+        const { family, weight } = head.dataset
+        const prefix = families[family]?.[weights.indexOf(weight)]
+        if (!prefix) throw new Error(`Unknown Pro style: ${family} ${weight}`)
+        const boxes = [...document.querySelectorAll(`#rows td:nth-child(${head.cellIndex + 1}) .pro-glyph`)]
+        if (boxes.length !== 260) throw new Error(`Expected 260 previews for ${family} ${weight}`)
+        return { boxes, family, weight, prefix }
+      })
+      if (!columns.length) throw new Error('No Pro columns found')
       function rendered(box, family, weight, prefix) {
         const svg = box.querySelector(`svg[data-prefix="${prefix}"]`)
         if (svg?.querySelector('path[d]') && svg.getBoundingClientRect().width > 0) return true
@@ -55,14 +53,15 @@ async function check(url) {
       return styles
     })
     const inline = styles.reduce((sum, s) => sum + s.rendered, 0)
+    const expected = styles.length * 260
     const report = [
-      `Rendered ${styles.filter(s => s.rendered === 260).length}/16 complete Kit columns; ${inline}/4160 inline Pro previews.`,
+      `Rendered ${styles.filter(s => s.rendered === 260).length}/${styles.length} complete Kit columns; ${inline}/${expected} inline Pro previews.`,
       '', '| Style | Slots rendered |', '| --- | --- |',
       ...styles.map(s => `| ${s.name} | ${s.rendered}/260 |`), '',
     ].join('\n')
     console.log(report)
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report)
-    if (inline !== 4160) throw new Error('Some published Pro previews did not render')
+    if (inline !== expected) throw new Error('Some published Pro previews did not render')
   } finally {
     await browser.close()
   }
