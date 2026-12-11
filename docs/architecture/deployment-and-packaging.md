@@ -2,13 +2,15 @@
 
 > Covers packaging paths onto VyOS routers, the proposed native VyOS CLI config tree, RBAC alignment, hardened systemd units, storage path configuration, and boot sequencing.
 
+> **Status:** Deployment guidance and target configuration. The installer exists, but the proposed upstream `service dashboard` node is illustrative and not an accepted VyOS interface. Validate platform-specific paths, permissions, and service behavior against each supported image before release.
+
 ---
 
 ## 1. Packaging Sequence
 
 | Option | Approach | Trade-Offs & Rollout Stage |
 | --- | --- | --- |
-| **(a) Custom `.deb` in VyOS image** | Ship `/usr/bin/vyview`, systemd units (`vyview-web`, `vyview-probe`), and default config inside custom LS1046A / x86 VyOS images, **disabled by default**. | **Start here (v0.1–v0.2).** Cleanest host integration, zero container socket friction, survives image builds natively. |
+| **(a) Custom `.deb` in VyOS image** | Ship `/usr/local/bin/vyview`, systemd units (`vyview.service`, `vyview-probe.service`), and default config inside custom LS1046A / x86 VyOS images, **disabled by default**. | **Start here (v0.1–v0.2).** Cleanest host integration, zero container socket friction, survives image builds natively. |
 | **(b) VyOS Podman container** | Run vyview inside `set container` with read-only host mounts and separate probe privileges. | Complicates direct netlink, D-Bus, and control-socket access; secondary option only. |
 | **(c) Upstream `service dashboard` config node** | Native VyOS XML interface definition + conf-mode script generating `/run/vyview/vyview.toml` and managing systemd units. | **Propose upstream after v0.2 stabilizes** and real-world LS1046A/x86 deployments prove the contract. |
 
@@ -74,56 +76,62 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 
 1. **Conntrack accounting:** `sysctl net.netfilter.nf_conntrack_acct=1` (needed for per-client byte/packet rollups).
 2. **Unprivileged ICMP probes:** `sysctl net.ipv4.ping_group_range` covering the `vyview` GID (enables latency probes without `CAP_NET_RAW`).
-3. **Service users & supplementary groups:**
-   - `vyview` user in `systemd-journal` (journald reads), `vyattacfg-ro` (read-only `/config/archive`), `frrvty` (read-only `vtysh`), plus read access to Kea/VICI/Podman sockets.
-   - `vyview-probe` user with `CAP_NET_ADMIN` only.
+3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH`. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
 4. **Persistent storage target:** Store `vyview.ring` directly on VyOS's underlying physical persistence mount at `/usr/lib/live/mount/persistence/vyview/vyview.ring` (auto-detecting `/lib/live/mount/persistence/vyview/` on older VyOS layouts) — outside both the per-image OverlayFS and `/config` — so history survives every `add system image` upgrade with zero extra partitioning and without bloating `/config` backups. External USB drives are supported via `--data-path /mnt/usb/vyview.ring`. If `/config/user-data/vyview` is chosen instead, restrict to the `compact` profile because VyOS copies `/config` on every upgrade and includes it in backups.
-5. **Delayed boot start:** Order units `After=network-online.target vyos-router.service` with optional `--start-delay` (e.g., `5s`) to deconflict with VyOS interface/dataplane initialization.
+5. **Boot ordering:** The current installer orders `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
 
 ---
 
-## 4. Hardened systemd Units (Illustrative)
+## 4. Hardened systemd Units
+
+The installer-generated units are authoritative. This abbreviated example matches their service names, commands, and privilege split; the live account/group and data directory vary by host.
 
 ```ini
-# /lib/systemd/system/vyview-web.service
+# /etc/systemd/system/vyview.service
 [Unit]
-Description=vyview Read-Only Dashboard Web & Collector Service
-After=network-online.target vyos-router.service vyview-probe.service
-Wants=network-online.target
+Description=vyview read-only VyOS telemetry dashboard
+After=network-online.target vyview-probe.service
+Wants=network-online.target vyview-probe.service
 
 [Service]
-User=vyview
-Group=vyview
-SupplementaryGroups=systemd-journal vyattacfg-ro frrvty
-ExecStart=/usr/bin/vyview web --config /run/vyview/vyview.toml --start-delay 5s
-CapabilityBoundingSet=
+User=vyos
+Group=vyattacfg
+RuntimeDirectory=vyview-web
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval 500ms -auth vyos -data-path /usr/lib/live/mount/persistence/vyview/vyview.ring
+Restart=on-failure
+RestartSec=3s
 AmbientCapabilities=
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/usr/lib/live/mount/persistence/vyview /run/vyview
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-SystemCallFilter=@system-service
-SystemCallErrorNumber=EPERM
-MemoryMax=96M
-CPUQuota=25%
-Environment=GOMEMLIMIT=40MiB GOMAXPROCS=2
+ReadWritePaths=/usr/lib/live/mount/persistence/vyview
+MemoryMax=64M
 
-# /lib/systemd/system/vyview-probe.service
+# /etc/systemd/system/vyview-probe.service
 [Unit]
-Description=vyview Read-Only Privileged Netlink Probe
-After=network-online.target vyos-router.service
+Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+Before=vyview.service
 
 [Service]
-User=vyview-probe
-ExecStart=/usr/bin/vyview probe --socket /run/vyview/probe.sock
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+User=root
+Group=vyattacfg
+RuntimeDirectory=vyview
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock
+Restart=on-failure
+RestartSec=2s
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ProtectSystem=strict
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-IPAddressDeny=any
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=32M
 ```
 
 ---
@@ -135,5 +143,5 @@ IPAddressDeny=any
 - **Schema upgrades:** Ring headers carry `format_version`. On a version bump, vyview initializes `vyview.vN.ring` and mounts the previous file read-only until expiry.
 - **Quick evaluation on a router (demo binary):** Copy `vyview-linux-arm64` to `/tmp/vyview` and launch a transient unit without modifying persistent router state:
   ```sh
-  sudo systemd-run --unit=vyview-demo /tmp/vyview -addr 0.0.0.0:8080 -allow-lan
+  sudo systemd-run --unit=vyview-demo /tmp/vyview -addr 127.0.0.1:8080
   ```

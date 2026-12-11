@@ -2,6 +2,8 @@
 
 > Historical review of *VyOS View-Only Dashboard Design Brief v1.1 (FA Pro, 17 Nov 2026)* documenting what was adopted, what was refined for this repository's two-file footprint, and where each requirement now lives in the canonical specs.
 
+> **Status:** “Adopted” here means incorporated into the target specifications; it does not assert implementation or hardware validation. See the [roadmap](../roadmap.md) for delivery status.
+
 ---
 
 ## 1. Summary of Refinements Applied Over the Original Brief

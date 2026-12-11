@@ -1,8 +1,8 @@
 # vyview
 
-**vyview** is a read-only, real-time web dashboard for [VyOS](https://vyos.io) routers. It provides fast, visual access to everything VyOS op-mode and the underlying Linux kernel already know — interface and client traffic, firewall and NAT counters, FRR routing state, VPN health, network services and Podman containers, QoS/CAKE shaping, redundancy/failover state, hardware/flash health, redacted configuration and commit diffs, journal logs, and capability-detected hardware-offload telemetry (ASK2, VPP, Flowtable, AF_XDP, CAAM, QAT).
+**vyview** is a read-only, real-time dashboard prototype for [VyOS](https://vyos.io) routers. The repository has a fixture-backed demo and an experimental live mode for collecting local Linux/VyOS telemetry. The full product scope—including broad routing, VPN, services, acceleration, redundancy, and historical views—is specified in `docs/`; those specifications describe intended behavior, not a claim that every feature is implemented or validated on router hardware.
 
-It is **read-only by construction in the web UI** (no mutating HTTP endpoints, no write collectors, no shell execution, and no VyOS HTTP API key required in on-box mode). Alongside the web GUI, an **opt-in MCP interface** lets AI assistants answer operational questions and apply audit-logged configuration changes exclusively through VyOS's native `set → commit-confirm → save` workflow.
+The web UI is designed to remain read-only. An opt-in MCP interface with audit-logged `set → commit-confirm → save` writes is part of the target design, but is **not implemented in the current binary**.
 
 Help choose the dashboard's icon style: [compare 260 semantic slots and share your picks](https://mihakralj.github.io/vyview/).
 
@@ -27,18 +27,20 @@ sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
 sudo bash /config/user-data/vyview/install.sh --uninstall
 ```
 
-## Deployment Footprint: Two Files on the Router
+## Target Deployment Footprint: Two Files on the Router
+
+The footprint and technology choices below describe the target on-router product. The current executable and its prototype implementation are described in [Current Implementation Baseline](docs/roadmap.md#2-current-implementation-baseline); in particular, the prototype does not use Datastar.
 
 `vyview` is designed for embedded ARM64 routers (reference target: **NXP LS1046A "Mono Gateway"**, 4× Cortex-A72, Linux 6.18, VyOS 1.5/rolling) as well as stock `x86_64` VyOS — with **zero external runtime dependencies** (no Node.js, no Python web server, no external database):
 
 | File on Router | Role |
 | --- | --- |
-| **1. `/usr/bin/vyview`** | Single static Go binary (`go:embed`ded HTML templates, UnoCSS, Font Awesome SVG sprite, Datastar ES module, uPlot, lazy ECharts, WOFF2 fonts, offline docs). Invoked as two hardened systemd units from the same binary: `vyview web` (unprivileged, zero capabilities) and `vyview probe` (`CAP_NET_ADMIN` read-only helper over a UNIX socket). |
+| **1. `/usr/bin/vyview`** | Target package path for one static Go binary with embedded UI assets, run by hardened systemd units in live mode (`-mode live`, unprivileged) and probe mode (`-mode probe`, narrow helper over a UNIX socket). The installer currently places the prototype binary at `/usr/local/bin/vyview`; the CLI uses mode flags, not `vyview web` subcommands. |
 | **2. `/usr/lib/live/mount/persistence/vyview/vyview.ring`** | Single pre-allocated, fixed-size **multi-ring binary datastore** stored directly on VyOS's underlying physical persistence mount outside OverlayFS and `/config` (auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path` for external USB). Survives all image upgrades without bloating `/config` backups; holds the series catalog, time-major rollup rings (`60 s × 14 d`, `5 min × 90 d`, `1 h × 2 y` — or compact `5 min × 7 d`, `1 h × 1 y`), circular event/alert/probe ring, and optional clean-shutdown snapshot of the `5 s` hot ring. |
 
 Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-chart>` when motion is allowed) and the `5 s` hot tier (`tmpfs`) live strictly in RAM to protect eMMC/SD flash endurance while keeping live charts fluid.
 
-## Core Technology Stack
+## Target Technology Stack
 
 - **Backend & Collectors:** Go (`CGO_ENABLED=0` static cross-compile for `linux/arm64` & `linux/amd64`), netlink (`vishvananda/netlink`, `mdlayher/netlink`, `google/nftables`, `ti-mo/conntrack`, `florianl/go-tc`, `wgctrl`, `mdlayher/ethtool`, ASK2 Generic Netlink `ynl --family ask`), direct `/proc` & `/sys` readers (including kernel sysfs `EXT_CSD` eMMC wear with zero `mmc-utils` dependency), local UNIX sockets (Kea, VICI, Podman), and allowlisted read-only CLIs (`vtysh`, `journalctl`, `chronyc`, `lldpcli`, `rec_control`).
 - **Storage:** Custom single-file, page-aligned, time-major multi-ring datastore (`fdatasync` batched every `60 s`, per-slot CRC32C, statistical cross-tier rollups, bounded `≤ 4 MiB` RAM tier warming, zero compaction, zero growth).
@@ -56,9 +58,9 @@ Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-cha
 | Counter change to DOM latency | `< 1.5 s` | `200 ms` fast loop + up to `60 fps` interpolation when motion is allowed |
 | Accessibility | WCAG 2.2 AA | `0` serious/critical `axe-core` violations |
 
-## Local Frontend Demo
+## Demo and Live Modes
 
-The dashboard prototype uses deterministic **demo data only**. It does not read router data, connect to a router, or implement authentication. It is not suitable for production deployment or internet exposure. By default the server binds only to loopback addresses (`-allow-lan` permits LAN evaluation on a test router).
+The default `demo` mode uses deterministic fixtures only; it does not read router data or implement authentication. It is not suitable for production deployment or internet exposure. By default the server binds only to loopback addresses (`-allow-lan` permits LAN evaluation on a test router).
 
 From the repository root, start the demo with Go 1.26.11 or newer. The bundled CSS is already available, so this command does not require mise or npm:
 
@@ -74,9 +76,11 @@ Use the sidebar (collapsible via `[`) or **More** on mobile to visit all demo pa
 
 The demo defaults to the dark palette from the [Design System](docs/ui/design-system.md). In **Settings**, choose **Light theme** or **System theme** to use the light palette or follow your system preference.
 
+The experimental `live` mode reads telemetry from the local host and can use the optional `probe` helper. To try it locally without persistent storage or the privileged helper, run `go run ./cmd/vyview -mode live -data-path none -probe-sock none`; it remains bound to loopback by default. This is a development mode, not a substitute for validating the installer, authentication, permissions, or collectors on a supported VyOS image. The binary also has a `probe` mode for the separate privileged helper.
+
 The interface uses locally embedded [IBM Plex Sans 1.3.6](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-sans%401.3.6) and [IBM Plex Mono 2.5.0](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0). Both are licensed under the [SIL Open Font License 1.1](internal/demo/assets/fonts/LICENSE.txt). No font requests are sent to external services.
 
-The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. The demo covers those destinations and their main drill-down paths, but does not reproduce every widget or control. Live SSE subscriptions, production configuration handling, login, and privileged collection are not part of this demo.
+Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://mihakralj.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. The demo covers those destinations and their main drill-down paths, but does not reproduce every widget or control. Live SSE subscriptions and some live collectors exist in `live` mode; they are not part of the fixture-only demo. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
 
 ### Replacing Demo Data
 
@@ -113,11 +117,11 @@ mise exec -- make browser
 All architecture specifications, UI standards, page specs, roadmap milestones, review logs, and original reference mockups are organized under **[docs/README.md](docs/README.md)**:
 
 - **[Product Overview](docs/architecture/overview.md)** — Vision, five UX principles, personas (`P1`–`P6`), question workflows, and success metrics.
-- **[System Architecture](docs/architecture/system-architecture.md)** — Two-process runtime split, Two-Plane Offload Model, collector catalogue, Datastar/SSE, and Local vs. Remote differences.
+- **[System Architecture](docs/architecture/system-architecture.md)** — Target two-process runtime, Two-Plane Offload Model, collector catalogue, presentation options, and Local vs. Remote differences.
 - **[Storage Format (`vyview.ring`)](docs/architecture/storage-format.md)** — Binary multi-ring specification (`200 ms`–`2 y`), flash-wear math, statistical rollups, and crash recovery.
-- **[Security & MCP Model](docs/architecture/security-and-mcp.md)** — Read-only GUI enforcement, secret redaction, privacy, FA Pro dual-pack licensing, and opt-in MCP `commit-confirm` safety.
+- **[Security & MCP Model](docs/architecture/security-and-mcp.md)** — Read-only GUI requirements, secret redaction, privacy, FA Pro dual-pack licensing, and target MCP `commit-confirm` safety model.
 - **[Deployment & Packaging](docs/architecture/deployment-and-packaging.md)** — `.deb` / upstream CLI sketch, RBAC `operator-group`, systemd units, USB `--data-path`, and delayed boot start.
 - **[Performance & Testing](docs/architecture/performance-and-testing.md)** — LS1046A resource budgets, per-collector CPU estimates, and CI/soak/MCP safety gates.
 - **[UI & Page Specifications](docs/ui/information-architecture.md)** — [Design System](docs/ui/design-system.md), [Dashboard Features & Mockups](docs/ui/dashboard-features.md), and all [18 Page Specifications](docs/ui/pages/README.md).
-- **[Roadmap, Decisions & Risks](docs/roadmap.md)** — `v0.1`–`v0.4` milestones, open Week 1 decisions, and risk register.
+- **[Roadmap, Decisions & Risks](docs/roadmap.md)** — current implementation baseline, `v0.1`–`v0.4` release gates, decision register, and risk register.
 - **[Reviews & Audits](docs/reviews/monitoring-gap-analysis.md)** — [Design Brief Analysis](docs/reviews/design-brief-analysis.md), [Monitoring Gap Analysis](docs/reviews/monitoring-gap-analysis.md), [@Haico Feedback](docs/reviews/feedback-haico.md), and [@Daegara Feedback](docs/reviews/feedback-daegara.md).

@@ -28,12 +28,12 @@
 | `/diagnostics` | Step-by-step WAN connectivity chain & scheduled probe trends |
 | `/settings` | Local UI preferences, units, timezone, retention & MCP read-only status |
 | `/search`, `/export/{widget}` | Global command palette index & CSV/JSON/PNG widget export |
-| `/sse/{page}`, `/a/{hash}.{ext}` | Per-page Datastar SSE stream & immutable pre-compressed embedded assets |
+| `/events?path={page}`, `/a/{hash}.{ext}` | Per-page SSE stream & immutable pre-compressed embedded assets |
 | `/metrics`, `/healthz` | Authenticated Prometheus/OpenMetrics endpoint (telemetry + health/alerts) & liveness check |
 
 ### Explicit Non-Data-Plane Exceptions
 - **`/login`, `/logout`** (`GET` / `POST`): Authentication session endpoints protected by CSRF tokens.
-- **Opt-in MCP endpoint** *(disabled by default)*: Dedicated authenticated interface for AI assistant read queries, gated diagnostics, and audit-logged `set → commit-confirm → save` writes (see [Security & MCP Model](../architecture/security-and-mcp.md#5-opt-in-mcp-interface--write-safety-model)).
+- **Opt-in MCP endpoint (target only; not implemented):** Proposed authenticated interface for AI assistant read queries, gated diagnostics, and audit-logged `set → commit-confirm → save` writes (see [Security & MCP Model](../architecture/security-and-mcp.md#5-opt-in-mcp-interface--write-safety-model)).
 
 ---
 

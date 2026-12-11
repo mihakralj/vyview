@@ -1,66 +1,86 @@
-# Roadmap, Open Decisions & Risks
+# Delivery Roadmap, Decisions & Risks
 
-> Milestone checklists from MVP `v0.1` through `v0.4` and beyond, open architectural decisions to close early, and tracked technical risks with mitigations.
+> Release plan for the target product. This document distinguishes code present in the repository from features that are specified, validated on hardware, or accepted for release.
 
-*(Effort estimates assume one experienced engineer: `~24–36` person-weeks total to `v0.4`.)*
+## 1. Status Vocabulary
 
----
+| Status | Meaning |
+| --- | --- |
+| **Implemented** | Code and focused tests exist in this repository. This does not imply router-image or production validation. |
+| **In progress** | Some code or design exists, but the stated release gate is incomplete. |
+| **Planned** | Required behavior is specified but not yet implemented. |
+| **Verified** | The release gate passed in the documented target environment, with reproducible evidence. |
 
-## 1. Release Milestones
+Milestone checkboxes below are **release acceptance gates**, not a feature-by-feature inventory. An unchecked item can have prototype code; check it only when its full acceptance criterion is met.
 
-### MVP `v0.1` — Foundation & Core Router Visibility (`6–8 pw`)
-- [ ] **Read-only skeleton & CI:** Go module layout, declarative `GET`/`HEAD` data-plane mux (+ `/login`/`/logout` POST exceptions), CSP + static Datastar expression lint, allowlisted `internal/exec` runner + static `os/exec` check, `arm64`/`amd64` cross-compile, `govulncheck`, and `< 150 KB` payload gate.
-- [ ] **Authentication & app shell:** HTTPS-by-default LAN listener, PAM / VyOS operator-group / `argon2id` auth, collapsible left activity rail, breadcrumbs, health pill, theme/density switcher.
-- [ ] **Core pages:** Overview (plain-language health, WAN card, 7 KPIs, linked talkers/events), Interfaces (3-layer view + Ethernet detail), System (CPU heatmap, TMP431 thermals, translated eMMC wear, boot images), Configuration (collapsible tree, single `set` block, red/green two-revision diff, audited commit history, 19-class secret redaction), Logs & Events (severity-stacked histogram + journal tail).
-- [ ] **Live data & storage core:** `200 ms` `T0` RAM slab, `5 s` `T1` `tmpfs` ring, `60 s` `T2` ring inside `vyview.ring`, SSE hub with backpressure, and `vyview-probe` privileged helper skeleton.
-- [ ] **Exit criteria:** LS1046A resource budgets met (`< 3%` CPU, `< 40 MB` RSS, `< 300 ms` warm paint), golden parser tests for every used command, `0` serious/critical `axe-core` violations.
+## 2. Current Implementation Baseline
 
-### `v0.2` — Traffic, Security, VPN & Full Flash Retention (`5–7 pw`)
-- [ ] **Firewall & NAT:** Zone policy matrix above dense FortiGate/OPNsense-style grouped rule table, **Firewall Security Check** (*"Is my firewall safe?"*), groups, NAT/NAT66, virtualized `50k+` Conntrack table with offload path & *"why not offloaded"* reasons.
-- [ ] **Traffic & Clients:** Two-plane per-client Top-K accounting (`CTNETLINK` + offload reconciler), stacked top-6 + other chart, client/OT asset inventory.
-- [ ] **VPN & Services:** WireGuard (`wgctrl` + `wgfp_rx`), IPsec (VICI + `xfrm` + CAAM), OpenVPN; Services with **Podman containers** (`podman.sock`), Kea DHCP, PowerDNS, chrony/PTP, and explicit per-daemon control-socket health.
-- [ ] **Storage & export:** Full `T2`–`T4` retention (`14 d` / `90 d` / `2 y`) + Compact profile + `--data-path` USB + `--snapshot-path`, bounded `≤ 4 MiB` T2+ warming cache, CSV/JSON/PNG export, recommended Prometheus `/metrics` (incl. health & alerts).
-- [ ] **Exit criteria:** `50k` conntrack load test passes within budgets; 7-day hardware flash-write measurement `< 50 MB/day`.
-
-### `v0.3` — Routing, QoS, Redundancy, Topology & Search (`5–7 pw`)
-- [ ] **Routing:** FRR JSON + netlink with VRF selector & per-VRF RIB/FIB tabs, longest-prefix lookup, BGP/OSPF/BFD/PBR, churn.
-- [ ] **QoS:** Ingress & egress CAKE/FQ-CoDel shapers, all tins (Voice/Video delay warnings), ECN marks vs. drops, offload-bypass share, bufferbloat grade.
-- [ ] **Redundancy:** Capability-detected failover hub (`VRRP` via `keepalived` D-Bus, `conntrack-sync`, WAN failover, `MRP` ring events once supported in VyOS).
-- [ ] **Topology & Diagnostics:** Layered L2/L3 map (LLDP switches/APs, zone shading, negotiated speed colors, collapsible client groups), step-by-step WAN connectivity chain (*"Why is my internet not working?"*), scheduled probe trends.
-- [ ] **Global search & Health:** `Ctrl/Cmd-K` command palette (CLI-aware, `< 50 ms` p95), **Read-Only Security Check** (*"Am I protected well enough?"*), chart event annotations.
-- [ ] **Exit criteria:** Palette `< 50 ms` p95; topology verified on reference and lab configs; propose upstream `service dashboard` config node after v0.2/v0.3 stabilization.
-
-### `v0.4` — Unified Acceleration, Opt-In MCP & Polish (`4–6 pw`)
-- [ ] **Dataplane / Acceleration:** Unified capability-detected tree (`Summary`, `Forwarding: ASK2 / VPP / Flowtable / AF_XDP`, `Crypto: CAAM / QAT`, `Other`), preferring **ASK2 Generic Netlink (`ynl --family ask` / `show offload flow`)** over legacy debugfs, plus OT/TSN L2 protocol visibility.
-- [ ] **Opt-in MCP interface:** Read queries answering every job in 1 prompt, gated on-demand diagnostics (`ping`/`traceroute`), and opt-in configuration writes strictly via `set → commit-confirm → save` with `100%` audit logging and automated write-safety tests.
-- [ ] **Visual & mobile polish:** Lazy ECharts Sankey (WAN↔segment + inter-VLAN) and large heatmaps, multi-vendor CLI cheat sheets, kiosk rotation, installable PWA, mobile polish.
-- [ ] **Exit criteria:** Full Playwright journey parity on both stock `x86_64` (graceful degradation) and `LS1046A` (ASK2 enabled); OT/TSN forwarding latency no-harm verified on hardware.
-
-### Post-`v0.4` (Requires Separate Threat Model per Feature)
-- Remote/off-router polling mode (Section 8 of [System Architecture](architecture/system-architecture.md)), read-only multi-router federation, remote-write TSDB export, and optional time-boxed packet diagnostics.
-
----
-
-## 2. Open Architectural Decisions to Close in MVP Week 1
-
-| Decision | Options | Recommendation |
+| Area | Current repository evidence | Delivery status |
 | --- | --- | --- |
-| **Template engine** | `templ` vs. stdlib `html/template` | Time-boxed Week 1 spike; prefer `templ` for compile-time type safety and fast zero-reflection SSE fragment rendering. |
-| **PAM auth vs. `CGO_ENABLED=0`** | Pure-Go (`argon2id` + mTLS + forward-auth) + narrow PAM helper vs. cross-CGO `libpam` | Keep vyview `CGO_ENABLED=0` via pure-Go auth + narrow OS PAM verifier subprocess; validate against the VyOS user/operator-group model early. |
-| **Datastar CSP requirement** | Verify whether pinned Datastar v1.0.x still requires `script-src 'unsafe-eval'` | Check the pinned SDK release in Week 1; retain the static `data-*` template lint regardless. |
-| **ASK2 Generic Netlink schema** | `ynl --family ask` / `show offload flow` JSON & netlink attribute contract | Define capability & attribute contract with `we-are-mono/ASK`; ship fake stub for `x86_64` and CI from Day 1. |
+| Run modes | [`cmd/vyview/main.go`](../cmd/vyview/main.go) provides fixture-backed `demo`, local telemetry `live`, and the separate `probe` helper modes. | **Implemented** as prototype modes. |
+| Live web adapter | [`internal/live`](../internal/live) adapts collected snapshots for pages and SSE; focused provider tests cover live rendering and streaming. | **In progress**; this is not full coverage of the target page specifications. |
+| Collection and storage | [`internal/collect`](../internal/collect), [`internal/system`](../internal/system), [`internal/probe`](../internal/probe), [`internal/ring`](../internal/ring), and [`internal/storage`](../internal/storage) contain implementation and tests. | **In progress**; target hardware, load, recovery, and endurance gates remain. |
+| Authentication and metrics | [`internal/auth`](../internal/auth) and [`internal/metrics`](../internal/metrics) provide prototype mechanisms; the installer configures the live and probe services. | **In progress**; verify identity, permissions, TLS/reverse-proxy assumptions, and supported VyOS releases before production use. |
+| Frontend transport | The current UI uses Go `html/template`, custom fragment updates over `/events`, and `frontend/` chart code. | **Implemented**; Datastar is not a current dependency. |
+| MCP | No MCP server or configuration-write handler is present in the Go application. | **Planned**; target behavior is described in [Security & MCP](architecture/security-and-mcp.md), not available in the binary. |
+| VyOS deployment | [`scripts/install.sh`](../scripts/install.sh) and the systemd units it writes are present. The upstream `service dashboard` configuration node remains illustrative. | **In progress**; image-specific deployment and hardware validation remain. |
 
----
+## 3. Release Milestones
 
-## 3. Risk Register
+### `v0.1` — Read-Only Foundation & Core Visibility
+
+- [ ] **Runtime and safety:** Keep demo/live/probe modes explicit; enforce read-only HTTP routes, typed/allowlisted process execution, probe RPC allowlists, and safe auth defaults.
+- [ ] **Core live pages:** Overview, Interfaces, System, Configuration, and Logs render real collected data with explicit source health and last-good behavior.
+- [ ] **Collection and history:** Validate counter delta/reset handling, ring-store geometry and recovery, bounded memory, and SSE backpressure.
+- [ ] **Release gates:** Parser fixtures cover supported VyOS versions; `go test ./...`, browser/accessibility checks, cross-builds, installer checks, and LS1046A resource measurements pass.
+
+### `v0.2` — Traffic, Firewall, VPN & Retention
+
+- [ ] **Traffic and firewall:** Bounded per-client accounting, firewall/NAT counters, and on-demand conntrack inspection with source limitations explained.
+- [ ] **VPN and services:** WireGuard and supported IPsec/service sources show freshness, unavailable states, and secrets are removed at collection boundaries.
+- [ ] **Persistent history:** Validate full/lean/compact retention, USB data paths, crash recovery, upgrades, and actual host flash writes against the budget.
+- [ ] **Release gates:** Exercise 50k-flow behavior and a seven-day hardware write measurement; export and metrics behavior is bounded and documented.
+
+### `v0.3` — Routing, QoS, Health & Redundancy
+
+- [ ] **Routing and QoS:** Per-VRF RIB/FIB, neighbor health, shaping, ECN/drop distinction, and offload bypass share reconcile with their source pages.
+- [ ] **Health and diagnostics:** Operational checks have traceable evidence and distinguish failure, stale, unavailable, unsupported, and unconfigured.
+- [ ] **Topology and redundancy:** Capability-gated topology, VRRP/state-sync/WAN failover, and MRP are implemented only where the platform exposes reliable sources.
+- [ ] **Release gates:** Validate route/neighbor behavior, ring transition capture, accessibility, and alert history on representative configurations.
+
+### `v0.4` — Acceleration, Integrations & Product Polish
+
+- [ ] **Acceleration:** Establish tested capability contracts for ASK2 and any supported VPP, Flowtable, AF_XDP, CAAM, or QAT source; never infer offload from kernel counters alone.
+- [ ] **Optional integrations:** Define separate security and operational gates before implementing MCP, remote polling, external export, PWA, or on-demand diagnostics.
+- [ ] **Release gates:** Pass target-hardware performance and forwarding no-harm tests, full browser journeys, upgrade/recovery checks, and documentation review.
+
+### Post-`v0.4`
+
+Fleet management, remote-write TSDB export, packet capture, and other features that add remote control or collection scope require a separate threat model and explicit product decision.
+
+## 4. Decision Register
+
+| Decision | Current position | Status / next evidence |
+| --- | --- | --- |
+| **Template engine** | The prototype uses Go `html/template`; keep it unless a demonstrated need justifies replacement. | **Resolved for current implementation.** |
+| **SSE / Datastar** | The prototype uses a custom `/events` SSE protocol and strict CSP. Datastar appears in target architecture docs but is not a dependency. | **Open for target architecture.** Compare required behavior and payload before adopting; do not add `unsafe-eval` without a pinned-version security review. |
+| **Authentication on VyOS** | The prototype has `vyos` and `mtls` modes and delegates OS verification through the probe helper; it avoids linking PAM into the static binary. | **Implemented, platform validation open.** Verify operator-group semantics, reverse-proxy identity, socket permissions, and behavior on supported images. |
+| **ASK2 data contract** | Prefer a supported Generic Netlink ABI; legacy debugfs must remain an explicitly guarded fallback. | **Open.** Confirm family/attribute semantics and reset behavior on the target hardware before treating offload ratios as authoritative. |
+| **VyOS source compatibility** | The [Collector Source Map](architecture/collector-source-map.md) maps current upstream source paths but flags image-specific details that still need confirmation. | **Open release gate.** Capture and test supported-version fixtures on actual VyOS images. |
+| **Native `service dashboard` node** | The installer and systemd path are the current deployment mechanism; the CLI tree in [Deployment](architecture/deployment-and-packaging.md) is illustrative. | **Deferred.** Revisit only after the package and supported-image contract is stable. |
+| **MCP configuration writes** | Target design requires native `set → commit-confirm → save`, rollback protection, and complete audit logging. | **Not implemented.** Requires a dedicated threat model and write-safety test suite before enabling. |
+
+## 5. Risk Register
 
 | Risk | Mitigation | Owner |
 | --- | --- | --- |
-| **VyOS op-mode / FRR JSON drift across releases** | Prefer kernel netlink, `/proc`, `/sys`, and local sockets; versioned tolerant parsers with weekly rolling golden captures. | Dev |
-| **Datastar `'unsafe-eval'` CSP surface** | Static `data-*` template lint (CI fail on dynamic attributes), contextual auto-escaping, track upstream CSP-safe Datastar builds. | Dev / Sec |
-| **eMMC flash wear on embedded routers** | Time-major `vyview.ring` (`< 50 MB/day`), RAM `T0`/`T1`, Compact profile (`< 5 MB/day`), `--data-path` USB support, continuous `/proc/self/io` & `EXT_CSD` wear self-monitoring (`> 50%` advisory). | Arch |
-| **`CAP_NET_ADMIN` privilege surface** | Isolated `vyview-probe` unit (`IPAddressDeny=any`), fixed read-only RPC & netlink `*_GET*` allowlist, fuzzed decoders. | Arch / Sec |
-| **ASK2 ABI churn (debugfs vs. netlink)** | Prefer Generic Netlink (`ynl --family ask`) over `fe_flow` debugfs; keep debugfs behind defensive schema/version guards inside `vyview-probe`. | Arch / ASK2 |
-| **BMan buffer-pool exhaustion (512-entry pool)** | Surface free % (`< 30%` warn / `< 15%` crit), correlate with source-split drops, document tuning guidance. | ASK2 |
-| **Household / OT client privacy** | Conservative defaults (top-N + `other`, `30 d` detail, zero DNS query logging), `privacy.per_client = off \| aggregate \| full`. | Owner |
-| **Upstream VyOS config-node acceptance** | Ship `.deb` in custom LS1046A image first (Option a); propose `set service dashboard` upstream after v0.2 proves stable. | Owner |
+| VyOS op-mode / FRR JSON drift across releases | Prefer kernel netlink, `/proc`, `/sys`, and local sockets; versioned tolerant parsers with golden captures for supported releases. | Dev |
+| Datastar CSP surface if adopted | Keep current strict CSP unless adoption is approved; review the pinned SDK and statically validate expressions before changing policy. | Dev / Sec |
+| eMMC flash wear on embedded routers | Keep hot data in RAM, batch persistent writes, measure host writes on hardware, and support Compact profile / external `--data-path`. | Arch |
+| `CAP_NET_ADMIN` privilege surface | Isolate `vyview-probe`, constrain the RPC and netlink message allowlists, and fuzz decoders. | Arch / Sec |
+| ASK2 ABI churn or misleading counters | Prefer stable Generic Netlink; guard legacy debugfs; report unknown/unavailable rather than a fabricated percentage. | Arch / ASK2 |
+| BMan buffer-pool exhaustion | Surface measured free capacity and correlate source-split drops; validate thresholds on the target platform. | ASK2 |
+| Household / OT client privacy | Default to top-N plus `other`, zero DNS query logging, bounded retention, and explicit `privacy.per_client` modes. | Owner |
+| Unverified hardware and deployment assumptions | Treat source maps, estimates, and illustrative unit/config examples as unverified until tested on each supported VyOS image. | Dev / Arch |
+
+See [Performance & Testing](architecture/performance-and-testing.md) for quantitative budgets and their required measurement methods. Budgets remain targets until measured.

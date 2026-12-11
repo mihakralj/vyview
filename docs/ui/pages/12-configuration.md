@@ -17,7 +17,7 @@ Server-redacted configuration browser (config-as-code, strictly read-only in the
 
 ## Data Sources & Cadence
 
-- **Running config & archive:** `inotify` watcher on `/config/archive/config.boot.N.gz` + on-commit `show configuration json` (`vyattacfg-ro` read-only group).
+- **Running config & archive:** Watch `/config/archive/config.boot.N.gz` with `inotify`; read a direct running-config file only when its path and semantics are verified for the target release. Otherwise display the last-saved config and label it as such. Collectors never invoke `show configuration json` or another VyOS op-mode wrapper.
 - **Redaction:** Server-side across all 19 secret config path classes *before* indexing, search, rendering, or diffing (see [Security & MCP §4](../../architecture/security-and-mcp.md#4-server-side-secret-redaction--privacy)).
 
 ---

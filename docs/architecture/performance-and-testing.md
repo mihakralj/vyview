@@ -24,7 +24,7 @@ All figures below are target budgets for the **NXP LS1046A** (4× Cortex-A72, Li
 
 ## 2. Per-Collector CPU Budget Breakdown (Planning Estimates)
 
-Never spawn external processes on the fast (`200 ms` / `1 s`) loop — a single VyOS Python op-mode invocation costs `~650 ms` on Cortex-A72.
+Keep external commands off the fast (`200 ms` / `1 s`) loop; prioritize direct kernel, `/proc`, `/sys`, and local-socket sources. Any slower command-backed collector must be fixed-argument, bounded, and measured on target hardware.
 
 | Source | Mechanism | Cadence | Est. Cost / Run | Est. % of 1 Core |
 | --- | --- | --- | ---: | ---: |
@@ -42,10 +42,9 @@ Never spawn external processes on the fast (`200 ms` / `1 s`) loop — a single 
 | Kea DHCP leases & pools | UNIX control socket | `30 s` | `6.0 ms` | `0.020%` |
 | PowerDNS Recursor | `rec_control get-all` | `30 s` | `12.0 ms` | `0.040%` |
 | Chrony NTP | `chronyc -c` | `60 s` | `15.0 ms` | `0.025%` |
-| VyOS op-mode (structured) | Allowlisted op-mode | `300 s` | `650.0 ms` | `0.217%` |
 | SFP+ DOM optics (2 cages, I2C) | Ethtool module EEPROM | `300 s` | `40.0 ms` | `0.013%` |
 | eMMC wear (`EXT_CSD`) | Kernel sysfs | `3600 s` | `30.0 ms` | `0.001%` |
-| Running config & archive | `inotify` + gzip read | On commit | `25.0 ms` | `0.001%` |
+| Running config & archive | Archive `inotify` + direct gzip read | On archive update | `25.0 ms` | `0.001%` |
 | `journald` tail | `journalctl -o json -f` | Event-driven | `0.05 ms` | `0.005%` |
 | Rollup flush + SSE rendering | In-process | `60 s` / live | `25.0` / `1.6 ms` | `0.042%` + `0.160%` |
 

@@ -2,6 +2,8 @@
 
 > Review and incorporation log for `@Haico`'s 25-point OT/prosumer review of the design brief and `v0.1.0-demo` running on a Mono Gateway (`VyOS 2026.11.21-0555-rolling`).
 
+> **Status:** “Adopted” means incorporated into the target specifications, not necessarily implemented. See the [roadmap](../roadmap.md) for delivery status.
+
 ---
 
 ## 1. Core UX Principles Adopted

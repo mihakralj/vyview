@@ -2,6 +2,8 @@
 
 > Defines vyview's product vision, boundaries, five UX design principles, target personas, core plain-language question workflows, and measurable success criteria.
 
+> **Status:** Target product definition. The read-only web GUI is the product boundary; the optional MCP interface and configuration-write workflows in this document are not implemented in the current binary. See the [roadmap](../roadmap.md) for implementation status.
+
 ---
 
 ## 1. Vision & Platform Scope

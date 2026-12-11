@@ -2,6 +2,8 @@
 
 > Standardized specifications for every operational page in vyview. Each spec defines the primary operator question, required layout and views, data sources and cadences, and UX/consistency constraints.
 
+These are **target behavior specifications**, not an implementation inventory. The [roadmap](../../roadmap.md) records delivery status; a feature is not considered implemented merely because it appears below.
+
 ---
 
 ## Common Page States & Error Rules
@@ -13,6 +15,8 @@ Every page inherits these baseline behaviors:
 - **Stale detection:** Mark a widget stale automatically when data age exceeds `2 × cadence`.
 - **Source & partial failures:** Retain dimmed last-good data, display the error message and last success timestamp, and explicitly name which portion failed when a page combines multiple collectors.
 - **Parser hygiene:** Prefer kernel netlink, `/proc`, `/sys`, and structured JSON sockets; cover text fallbacks with release-specific parser mappings and golden tests.
+
+Each page spec uses the same contract: its heading names the operator question and route; **Layout & Key Views** defines the required presentation; **Data Sources & Cadence** defines preferred sources and target refresh rates; **UX & Consistency Constraints** captures page-specific invariants and cross-page reconciliation. When a capability or source is unsupported, unconfigured, or unavailable, follow the shared state rules above rather than inventing data.
 
 *(For original brief field tables, consult [brief-extracted.txt](../../reference/brief-extracted.txt) and the [Design Brief PDF](../../reference/VyOS-ViewOnly-Dashboard-Design-Brief.pdf).)*
 

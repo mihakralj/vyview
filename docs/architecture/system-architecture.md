@@ -2,14 +2,16 @@
 
 > Specifies vyview's runtime topology, Two-Plane Hardware Offload Model, data-gathering pipeline, allowlisted command runner, Datastar/SSE presentation stack, `CGO_ENABLED=0` trade-offs, and Local vs. Remote deployment differences.
 
+> **Status:** Target architecture, not a claim that every component below is present in the current binary. The prototype currently has `demo`, `live`, and `probe` modes, uses `html/template` with a custom SSE transport, and does not include Datastar or MCP. See the [roadmap](../roadmap.md) for implementation status and open design decisions.
+
 ---
 
 ## 1. Two-File, Two-Process Runtime Topology
 
 vyview is architected first for **on-router execution** on embedded ARM64 (`NXP LS1046A "Mono Gateway"`, Linux 6.18, VyOS 1.5/rolling) and stock `x86_64` VyOS, with zero external runtime dependencies (no Node.js, no Python web server, no external TSDB).
 
-### Files on the Router
-1. **`/usr/bin/vyview`** — Single static Go binary (`CGO_ENABLED=0`) containing all collectors, the storage engine, the SSE hub, the HTTP/2 TLS server, the opt-in MCP interface, and all `go:embed`ded frontend assets.
+### Target Files on the Router
+1. **`/usr/bin/vyview`** — Target package path for a static Go binary (`CGO_ENABLED=0`) containing the collectors, storage engine, SSE hub, HTTP handler, optional MCP interface, and embedded frontend assets. The current installer instead installs the prototype binary at `/usr/local/bin/vyview`; TLS is terminated by VyOS's Nginx reverse proxy.
 2. **`/usr/lib/live/mount/persistence/vyview/vyview.ring`** *(auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path`)* — Single pre-allocated, 4 KiB page-aligned multi-ring binary datastore sitting directly on the underlying physical persistence disk outside OverlayFS and `/config` (see [Storage Format](storage-format.md)).
 
 ### Least-Privilege Process Split
@@ -17,8 +19,8 @@ The same single binary runs as two hardened systemd units:
 
 | Unit | Command | Privileges | Responsibilities |
 | --- | --- | --- | --- |
-| `vyview-web.service` | `/usr/bin/vyview web --config /run/vyview/vyview.toml` | **Zero capabilities** (`CapabilityBoundingSet=`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `SystemCallFilter=@system-service`) | Unprivileged collectors (`/proc`, `/sys`, unprivileged netlink & D-Bus), Two-Plane Offload Reconciler, `vyview.ring` storage engine, state snapshots, SSE hub, HTTPS server (default on LAN), Datastar HTML/signal renderers, recommended Prometheus `/metrics` endpoint (including health checks & alerts), and opt-in MCP server. |
-| `vyview-probe.service` | `/usr/bin/vyview probe --socket /run/vyview/probe.sock` | **`CAP_NET_ADMIN` + read-only debugfs** (`IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`) | Narrow read-only helper exposing a fixed UNIX-socket RPC surface: `DumpNft`, `DumpConntrack(filter)`, `SubscribeConntrack`, `WGDevices`, `EthtoolModule(iface)`, `DumpXfrm`, `Ask2Netlink` (`ynl --family ask` / `show offload flow`), and `ReadHardwareStats` (QMan/BMan/CAAM/QAT/AF_XDP/`wgfp_rx` + guarded debugfs fallback). |
+| `vyview.service` | Installer: `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock` | Empty capability set; `NoNewPrivileges=yes`, `ProtectSystem=strict` | Current prototype: live collectors, `vyview.ring`, template UI with custom SSE, reverse-proxy HTTP serving, and `/metrics`. Advanced offload reconciliation and Datastar/MCP remain target scope. |
+| `vyview-probe.service` | Installer: `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | Runs as root with bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH`; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` | Current probe helper exposes the implemented RPCs in `internal/probe`; broader hardware and dataplane collectors listed below are target scope and require platform validation. |
 
 ---
 
@@ -66,7 +68,7 @@ Plane B (Kernel / CPU)
 | WireGuard peers & fast-path RX | `wireguard/wgctrl` + ASK2 `wgfp_rx` | Generic netlink `WG_CMD_GET_DEVICE` (private keys dropped at boundary); reconciled with `wgfp_rx` | `vyview-probe` | `5 s` |
 | IPsec SAs & crypto offload | `vishvananda/netlink` (`XfrmStateList`) + `/proc/net/xfrm_stat` + CAAM | `NETLINK_XFRM` + `/proc/net/xfrm_stat` + `/proc/crypto` & CAAM job counters | `vyview-probe` | `10 s` |
 | NIC link modes, FMan MAC stats, SFP+ DOM | `mdlayher/ethtool` (+ ioctl fallback) | `ETHTOOL_GSTATS` (incl. DPAA/FMan MAC & RX FIFO overflows), `GLINKMODES`, SFF-8472/8636 EEPROM | `vyview-probe` (EEPROM) | `1–5 s` MAC/FIFO, `300 s` DOM (slow I2C) |
-| systemd units & VRRP HA state | `godbus/dbus/v5` | System D-Bus read-only `ListUnits` + event-driven `keepalived` VRRP signals (zero polling) | `vyview-web` | Event-driven (VRRP), `30 s` (units) |
+| systemd units & VRRP HA state | `godbus/dbus/v5` | System D-Bus read-only `ListUnits`; passive keepalived D-Bus/notify sources where available, VIP presence via netlink; otherwise state is unavailable | `vyview.service` | `30 s` (units); event-driven state when supported |
 | Built-in latency & DNS probes | Go `net` + `x/net/icmp` | Unprivileged ICMP datagram sockets (`ping_group_range`) & UDP/DNS, hard rate-limited (`≤ 1 probe/target/10 s`, max `8` targets) | `vyview-web` | `10 s` RTT, `60 s` DNS |
 | Acceleration (ASK2, VPP, AF_XDP, CAAM/QAT) | `mdlayher/genetlink` (`ynl --family ask`) + VPP stats + `XDP_STATISTICS` | **Prefer ASK2 Generic Netlink (`ynl --family ask` / `show offload flow`) over unstable `fe_flow` debugfs** (debugfs kept only as guarded legacy fallback); QMan/BMan, `wgfp_rx`, CAAM/QAT, AF_XDP ZC, L2/TSN protocol detection | `vyview-probe` | `5 s` (hidden when absent) |
 | OT time & ring telemetry (PTP / MRP) | `bridge mrp` netlink + `pmc` / `phc2sys` | Event-driven MRP ring transitions (`< 2 s` UI target, `100%` capture); PTP clock offset & sync state | `vyview-web` | Event-driven (MRP), `1 s` (PTP) |
@@ -85,7 +87,7 @@ Every local socket's reachability, last success timestamp, and error count are s
 
 ### 3.3 Allowlisted Read-Only Executables (No Shell)
 
-Where no kernel netlink or control socket exists, vyview runs only compile-time allowlisted absolute `argv` templates via `exec.CommandContext` — never `/bin/sh`. Placeholders are strongly typed and validated against the current state model (e.g., interface names match `^[a-z][a-z0-9.\-]{0,14}$`, archive revisions are bounded integers), with `LANG=C`, fixed `PATH`, output caps (`4–16 MiB`), and strict timeouts.
+Collectors never call VyOS op-mode wrappers (`show ...`, `vyos.opmode`, vbash) or `/bin/sh`; they read the same underlying source the wrappers use. The per-data mapping is in [Collector Source Map](collector-source-map.md). Where no kernel netlink or control socket exists, vyview runs only compile-time allowlisted absolute `argv` templates via `exec.CommandContext` — never `/bin/sh`. Placeholders are strongly typed and validated against the current state model (e.g., interface names match `^[a-z][a-z0-9.\-]{0,14}$`, archive revisions are bounded integers), with `LANG=C`, fixed `PATH`, output caps (`4–16 MiB`), and strict timeouts.
 
 | Binary (Present in VyOS) | Invocation Pattern | Format | Cadence |
 | --- | --- | --- | --- |
@@ -94,7 +96,7 @@ Where no kernel netlink or control socket exists, vyview runs only compile-time 
 | **PowerDNS `rec_control`** | `rec_control get-all` | Key-value | `30 s` |
 | **Chrony `chronyc`** | `chronyc -c sources`, `-c tracking`, `-c clients` | CSV | `60 s` |
 | **LLDP `lldpcli`** | `lldpcli -f json show neighbors details` | JSON | `60 s` |
-| **VyOS op-mode & config** | `show configuration json`, `/config/archive/config.boot.N.gz` (`inotify`), `vyos.opmode` | JSON / configtree | On commit / `300 s` / on demand |
+| **VyOS config archive** | Read-only config/archive files; direct running-config file only when verified for the target release | JSON / configtree | On commit / `300 s` / on demand |
 | **`mtr`** *(scheduled)* | `mtr --json` (fixed configured targets only) | JSON | `15 min` |
 
 Illustrative allowlist entry format (compiled into binary; paths verified per VyOS release):
@@ -131,8 +133,8 @@ All frontend assets are built at CI time, content-hashed (`/a/<hash>.<ext>`), pr
 
 | Layer | Technology | Runtime Role | Est. Brotli Payload |
 | --- | --- | --- | --- |
-| **Hypermedia** | **Datastar v1.0.x** (self-hosted ES module) + **Datastar Go SDK** | Single SSE stream (`GET /sse/{page}`) per open page; DOM morphing by stable element ID (`datastar-patch-elements`), log append/remove, SVG namespace patching, and private `_chart.*` signals (`datastar-patch-signals`). | `11.0 KB` |
-| **Templates** | **`templ`** (preferred, compile-time typed) or **`html/template`** *(decided in MVP Week 1)* | Complete server-rendered first paint (`< 300 ms` LAN, works without JS); fragment hash diffing in the SSE hub; contextual auto-escaping; static lint banning dynamic `data-*` attributes. | `9.5 KB` (Overview HTML) |
+| **Hypermedia** | Datastar v1.0.x is an **unadopted target option**; the prototype uses a custom SSE protocol at `/events`. | Target: one SSE stream per open page; the current stream sends HTML fragments and tick data. Decide on a protocol change only against required behavior, payload, and CSP. | `11.0 KB` target estimate |
+| **Templates** | Go `html/template` (current prototype); `templ` remains an alternative only if a concrete need justifies migration. | Server-rendered first paint, fragment updates, contextual auto-escaping; current prototype CSP does not require `unsafe-eval`. | `9.5 KB` target estimate |
 | **Primary charts** | **uPlot** inside `<vy-chart>` Web Component | A frame clock scrolls the live window independently of the `5 Hz` telemetry stream on dashboards and kiosks; a `250–300 ms` buffer absorbs arrival jitter. Reduced motion keeps data live without animated scrolling. See [live chart flow](../ui/dashboard-features.md#1-interactive-behaviors). Synced crosshairs, brush-to-zoom, anomaly bands, event annotations, compare-to-previous overlay. Server caps queries to `1,000–1,500` pts via M4/LTTB. | `19.5 KB` |
 | **Inline graphics** | **Server-rendered SVG** | Zero-JS `<polyline>` sparklines (~300 B each), small heatmaps (`≤ 2,000` cells), BMan gauges, and Sugiyama-layered L2/L3 topology map (live utilization patched via SVG `stroke`). | `0 KB` client JS |
 | **Heavy visuals** *(lazy)* | **Apache ECharts** (custom modular build: Sankey + Heatmap + Graph) | Lazy-loaded only on Traffic & Clients (Sankey), complex Topology graphs, and large heatmaps. *(Cytoscape.js/D3 were evaluated and declined to avoid shipping a second graph library.)* | `118.0 KB` *(lazy)* |
@@ -166,7 +168,7 @@ Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench 
 | Feature | C / `cgo` Library | Impact on Static Cross-Compile | Resolution for vyview |
 | --- | --- | --- | --- |
 | **journald streaming** | `sdjournal` (`libsystemd.so`) | Breaks `CGO_ENABLED=0` and couples to host `glibc`/`libsystemd` ABI across VyOS upgrades. | Use one long-lived allowlisted `journalctl -o json -f` child (~0.05 ms/event). Keeps binary 100% static. |
-| **VyOS PAM login** | `libpam.so` | Direct `pam_authenticate` requires `cgo` and host `libpam`. | Validate in MVP Week 1: prefer pure-Go auth (`argon2id` + VyOS PKI mTLS + forward-auth) plus an optional tiny OS PAM verifier subprocess to keep `CGO_ENABLED=0`, or adopt an `arm64` cross-CGO build only if in-process PAM is mandatory. |
+| **VyOS OS login** | `libpam.so` | Direct `pam_authenticate` requires `cgo` and host `libpam`. | Delegate verification through the narrow probe helper (`unix_chkpwd`) to preserve `CGO_ENABLED=0`; validate operator-group semantics and permissions on supported images. |
 
 ---
 
@@ -174,9 +176,9 @@ Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench 
 
 | Runs on the Router | CI / Developer Machine Only (Never on Router) |
 | --- | --- |
-| `/usr/bin/vyview` (`vyview-web` + `vyview-probe`) | Go compiler, `templ` CLI, `govulncheck`, fuzzers |
+| `/usr/local/bin/vyview` (`vyview.service` + `vyview-probe.service`; installer path) | Go compiler, `govulncheck`, fuzzers |
 | `/usr/lib/live/mount/persistence/vyview/vyview.ring` (`--data-path`) | Node.js, npm, UnoCSS CLI, ECharts modular bundler |
-| `/run/vyview/` (`tmpfs`: `5 s` hot ring, `probe.sock`, rendered `vyview.toml`) | Font Awesome icon subsetter & Pro leak-guard CI check |
+| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Font Awesome icon subsetter & Pro leak-guard CI check |
 | Existing VyOS/Linux interfaces (netlink, `/proc`, `/sys`, FRR, Kea, VICI, Podman, `journalctl`) | Playwright + `axe-core`, `.deb` packager, CycloneDX SBOM |
 
 *Explicitly never on the router:* Node.js, SQLite, PostgreSQL, InfluxDB, ClickHouse, Grafana, custom Python web servers, `/bin/sh` execution, CDN links, or external font services.

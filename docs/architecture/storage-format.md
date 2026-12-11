@@ -2,6 +2,8 @@
 
 > Binary specification for vyview's pure-Go, pre-allocated, 4 KiB page-aligned multi-ring datastore (`vyview.ring`) and in-RAM `200 ms` / `5 s` hot tiers.
 
+> **Status:** Design target. The repository contains a ring-file implementation, but the geometry and guarantees below are the specification to validate; see the [roadmap](../roadmap.md) for evidence and release gates.
+
 ---
 
 ## 1. Design Goals & Constraints

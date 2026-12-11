@@ -2,6 +2,8 @@
 
 > Defines vyview's threat model, structural read-only enforcement on the web GUI, authentication and CSP rules, server-side secret redaction, privacy controls, Font Awesome Pro licensing boundaries, and the opt-in MCP write-safety model.
 
+> **Status:** The web UI's read-only boundary and current authentication/probe mechanisms are implemented in part; the MCP interface and all configuration writes described here are target design only. Do not treat this document as evidence that MCP is available in the current binary.
+
 ---
 
 ## 1. Security Posture & Privilege Boundaries
@@ -12,7 +14,7 @@ Browser input is treated as untrusted; OS access is confined to compile-time all
 1. **HTTP route enforcement:** The entire data plane accepts only `GET` and `HEAD`. The **only** permitted `POST` exceptions are `/login` and `/logout` (protected by CSRF tokens). A CI route-table test fails if any other method or mutating route is registered.
 2. **Exec runner confinement:** A static check fails CI if `os/exec` is imported outside `internal/exec`. The runner executes only compiled absolute `argv` templates (no `/bin/sh`) with typed entity placeholders, minimal `LANG=C`/fixed `PATH`, timeouts, and output caps.
 3. **Netlink allowlist:** `vyview-probe` permits only read-only `*_GET*` and subscribe netlink message types (`DumpNft`, `DumpConntrack`, `SubscribeConntrack`, `WGDevices`, `EthtoolModule`, `DumpXfrm`, `Ask2Netlink`, `ReadHardwareStats`).
-4. **Two-process split:** `vyview-web` holds **zero Linux capabilities** (`NoNewPrivileges=yes`, `ProtectSystem=strict`, `SystemCallFilter=@system-service`). Only `vyview-probe` holds `CAP_NET_ADMIN` (with `IPAddressDeny=any` and `RestrictAddressFamilies=AF_UNIX AF_NETLINK`).
+4. **Two-process split:** The installer gives `vyview.service` an empty capability set and `vyview-probe.service` a bounding set of `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` (with `IPAddressDeny=any` and `RestrictAddressFamilies=AF_UNIX AF_NETLINK`). The probe runs as root; see [Deployment & Packaging](deployment-and-packaging.md#4-hardened-systemd-units) for the installer-generated unit shape.
 
 ---
 
@@ -21,7 +23,7 @@ Browser input is treated as untrusted; OS access is confined to compile-time all
 - **LAN / Management VRF only:** Bind explicitly to LAN or management VRF addresses (`SO_BINDTODEVICE` / `ip vrf exec mgmt`), never WAN. Wildcard binds (`0.0.0.0`/`::`) are refused unless verified input firewall rules protect the port.
 - **HTTPS by default on LAN:** TLS 1.3 preferred (TLS 1.2 AEAD allowed), backed by VyOS PKI (`pki certificate <name>`) with automatic reload on rotation. Defaulting to HTTPS also guarantees browser Clipboard API (`Copy`) works across all LAN clients.
 - **Authentication modes:**
-  - **PAM / VyOS operator group** (default; align with `set system login operator-group vyview-ro command-policy allow 'show'`; validate PAM vs. `CGO_ENABLED=0` in MVP Week 1).
+  - **VyOS OS login / operator group:** OS credential verification is delegated to the narrow probe helper to preserve `CGO_ENABLED=0`; verify the exact operator-group policy and proxy identity on each supported image.
   - Optional local **`argon2id`** users (`m=64 MiB, t=3, p=1`), **mTLS** client certs (VyOS PKI), **trusted-proxy forward-auth**, and device-bound **kiosk tokens**.
   - Remote/off-router polling uses dedicated **SSH public-key-only** accounts (generated and tested on first run).
 - **Sessions & rate limits:**
@@ -33,10 +35,9 @@ Browser input is treated as untrusted; OS access is confined to compile-time all
 
 ## 3. Content Security Policy (CSP) & XSS Containment
 
-- **Static Datastar expressions only:** Datastar v1 expression evaluation requires `script-src 'self' 'unsafe-eval'` (verify against the exact pinned Datastar release in Week 1). To prevent XSS escalation, **every `data-*` attribute must be a static template literal** — never concatenated from dynamic or router-sourced input. A mandatory CI template lint enforces this alongside contextual auto-escaping.
-- **Response headers:**
-  - `Content-Security-Policy`: `default-src 'none'; script-src 'self' 'unsafe-eval' 'sha256-<prepaint-theme-hash>'; style-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`
-  - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, restrictive `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, and `Strict-Transport-Security`.
+- **If Datastar is adopted:** Verify the pinned release's CSP requirements before enabling any additional script policy. The current custom SSE implementation does not require `unsafe-eval`. If expression-bearing `data-*` attributes are introduced, keep them static and add a CI lint alongside contextual auto-escaping.
+- **Current prototype CSP:** `default-src 'none'; script-src 'self' 'sha256-<prepaint-theme-hash>'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`. Keep this strict policy unless a target feature requires a documented change.
+- **Target response headers:** Retain the current CSP baseline; add only verified directives needed by adopted features. `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` are present in the prototype. `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Strict-Transport-Security` remain deployment hardening targets; TLS is currently terminated by the VyOS reverse proxy.
 
 ---
 

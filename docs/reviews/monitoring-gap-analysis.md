@@ -15,7 +15,7 @@ Every general-purpose tool (`ntopng`, `Netdata`, `OPNsense Insight`, `MikroTik T
 
 ## 2. Verification Matrix
 
-Status legend: **PLANNED** (already in original brief), **ADDED** (gap adopted into canonical specs), **DEFERRED / OUT OF SCOPE** (intentionally excluded to protect ARM64 CPU, RAM, and eMMC budgets).
+Status legend: **PLANNED** (present in the original brief), **ADDED** (adopted into canonical specs), **DEFERRED / OUT OF SCOPE** (intentionally excluded to protect ARM64 CPU, RAM, and eMMC budgets). These labels record specification decisions at review time, not implementation or hardware-validation status; consult the [roadmap](../roadmap.md) for current delivery evidence.
 
 ### 2.1 Data Sources
 

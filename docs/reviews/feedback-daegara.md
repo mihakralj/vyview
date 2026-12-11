@@ -2,6 +2,8 @@
 
 > Review and incorporation log for `@Daegara`'s three technical reviews (`TECH-STACK.md`, `v0.1.0-demo`, and `STORAGE-FORMAT.md`, tested on Mono GW DK with `VyOS 2026.11.21-0555-rolling`), cross-correlated with `@Haico`'s review ([feedback-haico.md](feedback-haico.md)).
 
+> **Status:** “Adopted” means incorporated into the target specifications, not necessarily implemented. See the [roadmap](../roadmap.md) for delivery status.
+
 ---
 
 ## 1. Cross-Reviewer P0 Convergences
