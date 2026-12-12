@@ -1,57 +1,132 @@
 # Information Architecture
 
-> Defines vyview's application shell, navigation hierarchy, top-bar controls, detail drawers, section inventory, and URL/state contract.
+> Defines the target navigation for vyview: four cross-tree operator lenses above a capability-aware VyOS configuration tree, with a read-only configuration inspector and a CLI-shaped command palette. This is a target specification; the prototype still uses the earlier question-ordered rail.
 
 ---
 
-## 1. Shell & Navigation Model
+## 1. Navigation Contract
 
-### Left Activity Rail
-- Organizes destinations into four clear groups — **MONITOR**, **NETWORK**, **PLATFORM**, and **INSPECT** — with **Settings** pinned to the footer.
-- **Desktop width:** `232 px`, collapsible to a `64 px` icon rail (keyboard shortcut `[`). Sections expand into collapsible sub-trees showing the active entity or tab.
-- **Mobile (`< 640 px`):** Five-destination bottom navigation bar plus a **More** sheet.
-- **No ad-hoc jump lists in the rail:** Never place `"On this page"` anchor links inside the left application rail.
+vyview should use the vocabulary operators already know from VyOS. The configuration tree is the browseable map; a small set of cross-tree lenses answers common questions that do not belong to one configuration subtree.
 
-### Top Bar & Contextual Chrome
-- **Full hierarchical breadcrumbs:** `Router › Section › Entity › Sub-view` (for example, `demo-router › Interfaces › eth0 › Optics`).
-- **Global search / command palette (`Ctrl/Cmd-K`):** Searches across entities, pages, config paths, and recognizes VyOS CLI commands (e.g., `show interfaces`), clearly explaining why nothing matched when empty.
-- **Shared time-range picker & Live/Pause toggle:** Synchronized across all charts on the page, displaying a pending-update counter while paused.
-- **Top-bar Health pill:** Shows worst active status, alert count, and a plain-language summary linking directly to **Health & Alerts**.
-- **Theme toggle & User menu:** Quick theme switching and session controls.
-- **Page header actions:** Sub-view tabs, copy permalink, pin view, CSV/JSON/PNG export, and copyable source commands.
+### Binding Principles
 
-### Detail Drawers
-- Entity details open in a **right-hand drawer on desktop** (full-screen sheet on phones) with trapped keyboard focus, `Escape` to close, and real entity URL IDs (e.g., `?sel=rx_fcs_err`, never opaque shorthands).
+1. **Keep the VyOS map.** Configuration roots use the exact lowercase, hyphenated tokens from `show configuration`; alphabetical order is the proposal's target and must be checked against the supported image. Expand configured branches to their actual path and values, for example `interfaces › ethernet › eth0 › vif 20`.
+2. **Four cross-tree lenses.** `overview`, `wan`, `hosts`, and `log` sit above the tree. They are summaries, not a second taxonomy of every router subsystem.
+3. **One tree, two modes.** `Operate` is the default. `Configure` inspects the same tree and preserves the selected path when switching modes. Configure is read-only in the web UI: no edit buffer, commit, save, discard, rollback, or other router mutation controls.
+4. **Discover from the image.** Show only configured roots and children that are supported by the installed image and have valid backing sources. `interfaces`, `protocols`, and `system` may have useful runtime views without explicit configuration. Never turn an absent sensor or unsupported accelerator into a placeholder or zero.
+5. **Use op-mode vocabulary for tabs.** A tab corresponds to an installed `show` leaf where one exists. Hide unsupported leaves. Vyview-only derived views are clearly marked and identify their source and derivation.
+6. **Keep data sources native.** The configuration tree and op-mode definitions can supply navigation metadata; they are not permission to execute VyOS wrappers. Collectors continue to use native kernel interfaces, `/proc`, `/sys`, and approved local sockets as specified in the [Collector Source Map](../architecture/collector-source-map.md).
+7. **Read-only by construction.** The web UI has no mutating HTTP endpoint, arbitrary command runner, or action that changes router state. A displayed or copied CLI command is never executed by vyview.
+8. **Avoid fixed inventories.** Root counts, op-mode nouns, tabs, hardware, and sensors differ by image and release. Detect from the current image and validate on every supported VyOS family rather than encoding a rolling-branch count as product truth.
+
+### Activity Rail
+
+- **Modes:** `Operate` and `Configure` share the tree and selected path. `Settings` is a separate destination, not a configuration-tree root.
+- **Operate shortcuts:** `Overview`, `WAN`, `Hosts`, and `Log` appear before the configured roots. Each root uses its literal config token; status glyphs and counts may summarize live state without changing the root's identity.
+- **Root order:** Alphabetical is the target proposed by the report; verify its behavior against the installed image before claiming CLI parity. Only configured roots appear, except runtime roots explicitly allowed by the binding principles above.
+- **Branches:** Expand to configured nodes and tag values. Use the same path in breadcrumbs, object identity, and copied configuration paths.
+- **Desktop:** Collapsible tree rail with keyboard navigation. The rail must not become a flat list of every `show` noun; op-mode remains primarily searchable and typed.
+- **Mobile:** Bottom navigation has `Overview`, `WAN`, `Hosts`, `Log`, and `Tree`. `Tree` opens the configured-root sheet. The command palette remains available without consuming a bottom-navigation slot.
+- **Settings:** Pinned separately at the rail footer and available from the mobile tree sheet.
+
+```mermaid
+flowchart TD
+    M[Mode: Operate or Configure] --> L[Lenses]
+    M --> T[Configured VyOS tree]
+    L --> O[Overview]
+    L --> W[WAN]
+    L --> H[Hosts]
+    L --> G[Log]
+    T --> I[interfaces]
+    T --> P[protocols]
+    T --> S[service]
+    T --> Y[system]
+    I --> ID[Configured interface paths]
+    P --> PD[Configured routing paths]
+    S --> SD[Configured service paths]
+    Y --> YD[Installed system views]
+    O --> SET[Settings]
+```
+
+### Header, Breadcrumbs, and Page Actions
+
+- Keep router identity (hostname, VyOS and kernel versions, uptime, last refresh) visible in the header. Show HA role only when a valid source reports it.
+- Breadcrumbs use the selected mode and real config path, for example `Operate › interfaces › ethernet › eth0 › counters` or `Configure › service › dhcp-server`.
+- The health verdict links to its evidence on Overview and to the full [Health & Alerts](pages/14-health-alerts.md) view.
+- The page header may show installed op-mode tabs, permalink, export, and a copyable CLI equivalent. A copy control copies text only.
+- Object identity is the actual configuration path or stable runtime identifier, not a display-only shorthand.
 
 ---
 
-## 2. Section Inventory
+## 2. CLI-Shaped Command Palette
 
-| Group | Section | Primary Operational Views |
-| --- | --- | --- |
-| **MONITOR** | **[Overview](pages/01-overview.md)** | Plain-language health summary, WAN card (failure chain), hero throughput, 7 KPIs, linked top talkers & dated events; kiosk mode. |
-| **MONITOR** | **[Health & Alerts](pages/14-health-alerts.md)** | Active vs. past alerts, built-in operational checks, **Read-Only Security Check** (*"Am I protected well enough?"*). |
-| **NETWORK** | **[Interfaces](pages/02-interfaces-list.md)** | Unified 2-layer view (physical front-panel port strip + collapsible hierarchy tree-table for Physical/L2 VLANs/PPPoE/Bridges, L3 VPN overlays with `via <underlay>` chips, and multi-IPv4/IPv6 GUA/ULA addresses) & type-specific [Interface Detail](pages/03-interface-detail.md) (Overview, Counters, Optics on SFP+ only, Addresses, Queues, Config). |
-| **NETWORK** | **[Traffic & Clients](pages/04-traffic-clients.md)** | Stacked top-6 + other chart, client/OT asset inventory, protocol mix, WAN↔segment & inter-VLAN Sankey, virtualized Conntrack & NAT table. |
-| **NETWORK** | **[Routing](pages/05-routing.md)** | VRF selector & per-VRF RIB/FIB v4/v6 tabs (`default` first), longest-prefix lookup, static, BGP, OSPF, BFD, policy routing, churn. |
-| **NETWORK** | **[Firewall & NAT](pages/06-firewall-nat.md)** | Zone policy matrix above/beside dense FortiGate/OPNsense-style grouped rule table, **Firewall Security Check** (*"Is my firewall safe?"*), groups, NAT/NAT66, flowtables. |
-| **NETWORK** | **[VPN](pages/07-vpn.md)** | Unified VPN hub: WireGuard (with `wgfp_rx`), IPsec (VICI + `xfrm` + CAAM), OpenVPN, optional Tailscale/ZeroTier. |
-| **NETWORK** | **[QoS](pages/09-qos.md)** | Ingress & egress CAKE/FQ-CoDel shapers, all configured tins, ECN marks vs. drops, offload-bypass share, bufferbloat grade. |
-| **NETWORK** | **[Topology](pages/16-topology.md)** | Layered L2/L3 auto-drawn map (WAN, router, dashed VPNs, bridges/VLANs, LLDP switches/APs, collapsible client groups, zone shading, negotiated speed & load colors, MRP rings). |
-| **NETWORK** | **[Redundancy](pages/18-redundancy.md)** | Capability-detected failover hub: Router (VRRP), State sync (`conntrack-sync`), WAN failover, Rings (MRP). |
-| **PLATFORM** | **[Services](pages/08-services.md)** | **Containers (Podman)**, Kea DHCP, PowerDNS, chrony & PTP (`pmc`/`phc2sys`), SSH sessions, LLDP, mDNS, RA, DDNS, UPnP, SNMP — with per-daemon control-socket health. |
-| **PLATFORM** | **[Dataplane / Acceleration](pages/10-dataplane.md)** | Capability-detected unified tree: Summary (always first), Forwarding (`ASK2`, `VPP`, `Flowtable`, `AF_XDP`), Crypto (`CAAM`, `QAT`), Other. |
-| **PLATFORM** | **[System](pages/11-system.md)** | Per-core CPU heatmap, load/PSI, memory, TMP431 sensors, Storage & images (translated eMMC Type A/B + Pre-EOL, all boot images, partition space), top-10 processes, systemd units, kernel/modules, IRQ/`softnet_stat`, vyview self-health. |
-| **INSPECT** | **[Configuration](pages/12-configuration.md)** | Collapsible config tree (linked to status pages), single copyable `set` block, JSON, red/green two-revision diff, audited commit history (user/CLI-API-MCP/comment/`commit-confirm`), multi-vendor CLI cheat sheets. |
-| **INSPECT** | **[Logs & Events](pages/13-logs-events.md)** | Severity-stacked histogram, severity & unit filter chips, journal tail, firewall/auth logs, curated 30 d event timeline. |
-| **INSPECT** | **[Diagnostics](pages/15-diagnostics.md)** | Step-by-step WAN connectivity chain (*"Why is my internet not working?"*), scheduled latency/jitter/loss/DNS/traceroute trends & explicit thresholds (on-demand tests via MCP). |
-| **FOOTER** | **[Settings](pages/17-settings.md)** | Separate labelled radio/segmented groups: Appearance, Demo scenario (demo only), Units, Timezone & 24 h clock, Default range, Warning thresholds, Retention summary, `/metrics` status, MCP read-only status. |
+`Ctrl/Cmd-K` accepts VyOS op-mode syntax and common aliases. Completion and help may be derived from the op-mode definitions installed on the router, read as data at startup and never executed. Parse only the metadata required for safe suggestions; if definitions are missing or invalid, report that state and do not invent a release-independent command tree.
+
+`Tab` completes an installed token, `?` lists supported children and their VyOS help text, and the up arrow recalls palette history. These are local UI interactions; they do not send commands to the router.
+
+| Input | Resolution |
+| --- | --- |
+| `show interfaces` | The interfaces summary and its copyable command |
+| `show dhcp server leases pool LAN` | The matching lease view, filtered to pool `LAN`, when that view and source exist |
+| `run show ...` | The same read-only view, for operators typing from a configuration-mode habit |
+| `configure`, `edit service dhcp-server` | Read-only Configure mode at the matching path |
+| `top`, `up`, `exit` | Navigate the selected configuration path; they do not execute router commands |
+| `monitor log priority err` | A supported live log view, if the installed definitions and source support it |
+| `... \| match <re>`, `\| no-match`, `\| count` | Filter or summarize the current table locally |
+| A supported `show` command with no vyview view | Explain that no view exists and offer a copyable command; never show a success-shaped empty result |
+
+The palette must not run `ping`, `traceroute`, `mtr`, packet capture, arbitrary `show` commands, or any `set`/`commit` command. A command without a corresponding safe view can be copied for use in the router CLI, but is never launched by the web UI. Search indexes and answer cards include only currently supported data sources.
+
+### CLI Equivalence and Derived Values
+
+- Every data view states its CLI equivalent as a prompt line with a copy button. Composite views list each source command separately.
+- Match CLI column names, order, and status codes only after they have been verified against the supported image. Put vyview-only columns after a visible divider.
+- A value with no equivalent CLI output (for example first-seen time, outage history, or share of WAN capacity) is marked as a vyview-derived value and explains its source/calculation.
+- CLI output and configuration paths are copyable. A future `strip-private` presentation mode may mask addresses, MACs, hostnames, and keys for sharing; it must not alter stored data or imply that secrets are safe to expose.
 
 ---
 
-## 3. URL & State Contract
+## 3. Lens and Tree Mapping
 
-- **URL paths** identify primary entities (see full route map in [Appendices](../reference/appendices.md#route-map)).
-- **Query parameters** capture shareable view state: `range`, `from`, `to`, `filter`, `sort`, `tab`, `sel`, `zone`, and `cmp` (previous-period comparison).
-- **Browser `localStorage`** stores personal client preferences: theme, density, units (bits/bytes, `°C`/`°F`), timezone/24 h clock, table column choices, and pinned views.
-- **HTTPS by default on LAN:** Ensures secure context across LAN clients so browser Clipboard API (`Copy`) works reliably on every page.
+The lenses and tree are presentation concepts; they do not require new HTTP endpoints. Preserve existing route and query contracts until an implementation deliberately migrates them. A UI label such as `WAN` can map to the existing `/internet` route.
+
+| Navigation entry | Purpose and current page mapping |
+| --- | --- |
+| **Overview** `/` | Verdict and cross-tree summaries, with full checks at [Health & Alerts](pages/14-health-alerts.md); [Overview](pages/01-overview.md) |
+| **WAN** | Reachability, quality, usage, public address, lease/tunnel, and speed-test views; [Internet](pages/20-internet.md) currently uses `/internet` |
+| **Hosts** | Device lookup and talkers; [Traffic & Clients](pages/04-traffic-clients.md) currently uses `/clients` |
+| **Log** | Curated events, journal and audit views; [Logs & Events](pages/13-logs-events.md) currently uses `/logs` and `/events` |
+| `interfaces` | Interface state, counters, neighbors, ports, optics, and supported tunnel interfaces; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), and [VPN](pages/07-vpn.md) |
+| `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
+| `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
+| `firewall`, `nat`, `nat64`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › acceleration`; [Firewall & NAT](pages/06-firewall-nat.md) |
+| `qos` | Configured shaping and queue views; [QoS](pages/09-qos.md) |
+| `system` | System identity, resources, conntrack, commit history, and supported acceleration/environment views; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
+| `high-availability`, `load-balancing`, `vrf`, `vpn`, `vpp`, and other roots | Appear only when configured or explicitly allowed as runtime roots and when a supported view has valid data; [Redundancy](pages/18-redundancy.md) maps to `high-availability` where available |
+| **Configure mode** | Read-only configuration tree at the selected path; [Configuration](pages/12-configuration.md). Commit history remains under `system › commit` when supported. |
+| **Settings** | UI preferences and read-only integration status; [Settings](pages/17-settings.md), separate from the VyOS configuration tree |
+
+This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, while `Topology` and [AI Diagnostics](pages/19-ai-diagnostics.md) remain cross-cutting vyview views where their sources and route implementations permit; do not force them into a fabricated configuration subtree.
+
+### Route and State Contract
+
+- URL paths identify stable views and entities; use real entity IDs and configuration paths. The current routes remain listed in the [route map](../reference/appendices.md#route-map).
+- Query parameters may preserve shareable state such as `range`, `from`, `to`, `filter`, `sort`, `tab`, `sel`, `zone`, and `cmp`. Do not encode credentials, prompts, secrets, or transient AI state in a URL.
+- Store personal presentation preferences (theme, density, units, timezone, selected columns, and pinned views) in browser storage, not router configuration.
+- Changing mode preserves the selected configuration path when it exists in both modes. If the path is no longer configured or supported, show a clear unavailable state and move focus to its nearest valid parent.
+
+---
+
+## 4. Configure Mode and Safety Boundary
+
+Configure mode is a read-only inspector, not a web configuration editor. It may show the saved/running configuration in the existing supported formats (including hierarchical, `set`-command, or JSON forms only when available), copied `set` lines, and a labelled diff or history when the sources are available. It must not stage edits, submit changes, or expose buttons named `commit`, `save`, `discard`, `rollback`, or equivalent.
+
+The product's optional MCP write model remains separate and not implemented in the current binary. Any future MCP configuration change must follow VyOS's native `set → commit-confirm → save` workflow, with rollback protection and audit logging; this does not relax the web UI boundary. See [Security & MCP](../architecture/security-and-mcp.md).
+
+---
+
+## 5. Evidence and Migration Status
+
+The current target follows the proposal summarized in [VyOS-Native IA Research](../reviews/vyos-native-ia-research.md). Its sample references to rolling op-mode definitions are useful evidence, not a substitute for fixtures from each supported image. Before release, test the installed definition loader, configured-root ordering, tab support, CLI columns, and status codes on representative 1.5 LTS and rolling images.
+
+The earlier eight-section question-ordered rail was implemented in the prototype, but is superseded as the target navigation taxonomy. Its scenario research remains relevant to the Overview and the four lenses; see the historical [Operate IA Research](../reviews/operate-ia-research.md). No prototype navigation or route migration is implied by this documentation change.

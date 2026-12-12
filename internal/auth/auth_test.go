@@ -89,6 +89,28 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	}
 	_, sessCSRF, _ := strings.Cut(authedRec.Body.String(), "csrf=")
 
+	for _, path := range []string{"/api/ai/models", "/api/ai/review"} {
+		for _, token := range []string{"", sessCSRF} {
+			req := httptest.NewRequest("POST", path, nil)
+			req.AddCookie(sessCookie)
+			req.Header.Set("X-CSRF-Token", token)
+			rec := httptest.NewRecorder()
+			protected.ServeHTTP(rec, req)
+			want := http.StatusForbidden
+			if token != "" {
+				want = http.StatusOK
+			}
+			if rec.Code != want {
+				t.Errorf("authenticated %s with CSRF=%t: got %d, want %d", path, token != "", rec.Code, want)
+			}
+		}
+		rec := httptest.NewRecorder()
+		protected.ServeHTTP(rec, httptest.NewRequest("POST", path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated %s: got %d, want 401", path, rec.Code)
+		}
+	}
+
 	// 5. Logout invalidates session.
 	outForm := url.Values{"csrf": {sessCSRF}}
 	outReq := httptest.NewRequest("POST", "/logout", strings.NewReader(outForm.Encode()))

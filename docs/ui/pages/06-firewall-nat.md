@@ -2,6 +2,8 @@
 
 > **Primary Questions:** *"What traffic is allowed or blocked, which rules are actually hit, and is my firewall safe?"* · **Routes:** `/firewall`, `/nat`
 
+> **Navigation:** Maps to configured `firewall` and `nat` paths; flowtable status may link to `system › acceleration`. Firewall Log, rule counters, port forwards/UPnP, and exposure checks remain views of this data, not a separate Security root. The Firewall Log offers an **explain this drop** view showing the matching rule and state notes such as out-of-state `TCP:FA`. Exposure checks are scheduled, off-box where they need an outside vantage point, and reported as exception chips on Overview; they never run on page load. Firewall drop spikes alert only when LAN-sourced or when the rate changes suddenly; WAN-inbound drop noise stays a sparkline.
+
 ---
 
 ## Layout & Key Views

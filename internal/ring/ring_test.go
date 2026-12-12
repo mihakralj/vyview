@@ -11,6 +11,30 @@ import (
 	"github.com/mihakralj/vyview/internal/system"
 )
 
+func TestCurrentReadingsDisappearAndRequireFreshBaseline(t *testing.T) {
+	store := NewStore(10)
+	start := time.Now()
+	for i, available := range []bool{true, true, false, true, true} {
+		var sys system.Snapshot
+		var net collect.InterfaceSnapshot
+		if available {
+			sys.CPUs = []system.CPUStat{{Name: "cpu", Idle: uint64(100 + i*10)}}
+			net.Interfaces = []collect.Interface{{Name: "eth0", Kind: "Ethernet", HasStats: true}}
+		}
+		store.Record(start.Add(time.Duration(i)*time.Second), sys, net)
+		snap, _ := store.Latest()
+		want := i == 1 || i == 4
+		if snap.HasCPU != want || snap.Rates["eth0"].HasRate != want || snap.HasThroughput != want {
+			t.Errorf("sample %d: CPU=%v, interface=%v, aggregate=%v; want %v", i, snap.HasCPU, snap.Rates["eth0"].HasRate, snap.HasThroughput, want)
+		}
+		tick, _ := store.LatestTick()
+		_, hasInterface := tick.Metrics["iface:eth0"]
+		if hasInterface != want {
+			t.Errorf("sample %d: stale streaming interface reading: %v", i, hasInterface)
+		}
+	}
+}
+
 func TestStoreRatesDeltasWrapAndSpark(t *testing.T) {
 	store := NewStore(10)
 	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)

@@ -1,6 +1,6 @@
 # Security, Privacy & Opt-In MCP Model
 
-> Defines vyview's threat model, structural read-only enforcement on the web GUI, authentication and CSP rules, server-side secret redaction, privacy controls, Font Awesome Pro licensing boundaries, and the opt-in MCP write-safety model.
+> Defines vyview's threat model, structural read-only enforcement on the web GUI, authentication and CSP rules, server-side secret redaction, privacy controls, embedded asset licensing, and the opt-in MCP write-safety model.
 
 > **Status:** The web UI's read-only boundary and current authentication/probe mechanisms are implemented in part; the MCP interface and all configuration writes described here are target design only. Do not treat this document as evidence that MCP is available in the current binary.
 
@@ -11,7 +11,7 @@
 Browser input is treated as untrusted; OS access is confined to compile-time allowlisted read operations.
 
 ### Structural Read-Only Guarantees (Web GUI)
-1. **HTTP route enforcement:** The entire data plane accepts only `GET` and `HEAD`. The **only** permitted `POST` exceptions are `/login` and `/logout` (protected by CSRF tokens). A CI route-table test fails if any other method or mutating route is registered.
+1. **HTTP route enforcement:** Router telemetry routes accept only `GET` and `HEAD`. The permitted `POST` exceptions are `/login` and `/logout` (protected by CSRF tokens), plus `/api/ai/models` and `/api/ai/review` for explicit read-only AI requests carrying transient credentials and prompts. AI requests inherit dashboard authentication and require same-origin JSON/custom-header checks; cookie sessions additionally require their CSRF token. They cannot mutate router state or execute commands. Route/authentication tests cover these narrow exceptions and rejection of other write methods.
 2. **Exec runner confinement:** A static check fails CI if `os/exec` is imported outside `internal/exec`. The runner executes only compiled absolute `argv` templates (no `/bin/sh`) with typed entity placeholders, minimal `LANG=C`/fixed `PATH`, timeouts, and output caps.
 3. **Netlink allowlist:** `vyview-probe` permits only read-only `*_GET*` and subscribe netlink message types (`DumpNft`, `DumpConntrack`, `SubscribeConntrack`, `WGDevices`, `EthtoolModule`, `DumpXfrm`, `Ask2Netlink`, `ReadHardwareStats`).
 4. **Two-process split:** The installer gives `vyview.service` an empty capability set and `vyview-probe.service` a bounding set of `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` (with `IPAddressDeny=any` and `RestrictAddressFamilies=AF_UNIX AF_NETLINK`). The probe runs as root; see [Deployment & Packaging](deployment-and-packaging.md#4-hardened-systemd-units) for the installer-generated unit shape.
@@ -53,6 +53,16 @@ Secrets are redacted **on load** — before indexing, search, rendering, or diff
 - Defaults to top-N clients only (`50 + other`), `30 d` client detail retention, and **zero DNS query logging**.
 - Randomized client MAC addresses (LAA bit) are badged explicitly rather than misattributed as unknown vendors.
 
+### AI Diagnostics Disclosure Boundary
+
+- [AI Diagnostics](../ui/pages/19-ai-diagnostics.md) is a separate advisory interface, not MCP. It has no tools or configuration-write capability.
+- Only an explicit endpoint check sends the page-entered key to the selected provider. Only **Send review** sends the prompt and minimized diagnostic snapshot. There are no background model calls, multi-provider key probing, saved keys or automatic billable retries.
+- Context is a typed allowlist of numeric telemetry and fixed firewall policy fields. It excludes names, addresses, free-form descriptions, credentials, raw configuration, logs and commit history. Existing configuration redaction alone is not sufficient for external disclosure.
+- Optional preview sends exactly the displayed snapshot, authenticated with a per-process HMAC and a 10-minute expiry. Context and responses use `Cache-Control: no-store`; errors never include upstream response bodies. Prompts are deliberately unmodified, so the UI warns against entering secrets or identifying data.
+- Arbitrary HTTP(S) custom endpoints, including private and loopback addresses, are an explicit operator capability. This is **not an SSRF isolation boundary**: anyone authorized to use the dashboard can initiate model-list and completion requests from the router to those destinations. Restrict dashboard access to trusted administrators; do not expose an unauthenticated LAN listener. HTTP lacks transport encryption. Endpoint URLs cannot contain credentials, query parameters or fragments; redirects are never followed, normal TLS verification remains enabled, and SDK requests are confined to the selected model/completion paths.
+- Browser CSP remains same-origin; server-side provider traffic uses no environment-supplied proxy, credentials, organization or project settings. Provider-side retention, processing, billing and cancellation policies remain outside vyview's control.
+- Concurrency, size and time limits are specified in the [page contract](../ui/pages/19-ai-diagnostics.md#ux--security-constraints). The context endpoint collects on demand; this is not a continuous external telemetry feed.
+
 ---
 
 ## 5. Opt-In MCP Interface & Write-Safety Model
@@ -77,12 +87,10 @@ vyview includes two built-in read-only audit checklists surfaced directly in the
 
 ---
 
-## 7. Font Awesome Pro 7.3.1 Dual-Pack Licensing Controls
+## 7. Embedded Asset Licensing Controls
 
-- **Pinned version:** Font Awesome `7.3.1` locked in build manifests; `icons.provenance.json` emitted per build.
-- **Source of record:** the project's Font Awesome Pro Kit (`15d71a7c7d`). Router glyphs must be in the Kit before they enter the sprite manifest (`scripts/build-icons.js`). The Kit code is a public identifier and may be committed. The `FA_API_TOKEN`/`fa login` credential and any npm package token must stay out of the repository, logs, and public workflows.
-- **Build time only:** Pro SVGs are subsetted into the embedded sprite. The router never loads `kit.fontawesome.com` or other external scripts, and its CSP admits no third-party script origins. The hosted Kit JavaScript is used only by the GitHub Pages icon contact sheet, restricted to `mihakralj.github.io` in the Kit's domain settings.
-- **Dual pack with identical SVG symbol IDs:**
-  - **Private builds (`-tags fapro`):** Font Awesome Pro 7.3.1 **Sharp Light** (`fa-sharp fa-light`) from the Kit, generated locally or via private CI secret token into gitignored `internal/demo/pro_templates/`.
-  - **Public / upstream VyOS builds (default):** Font Awesome Free 7.x fallback sprite mapping every Pro-only glyph 1:1 onto Free glyphs with required `NOTICE` attribution. Pro artwork is not redistributed, so these builds intentionally look different.
-- **Leak guard:** `.gitignore` excludes Pro SVGs, `icons.provenance.json`, and `.npmrc`. CI fails any public build referencing Pro SVG path hashes, `@fortawesome/pro-*`, or `-tags fapro`.
+- **Icons:** Pin `@carbon/icons` in the dependency manifest/lockfile, subset only used SVGs at build time, and retain its Apache 2.0 license in `internal/demo/assets/CARBON-LICENSE.txt`. The semantic mapping lives in `scripts/build-icons.js`.
+- **Fonts:** Embed IBM Plex Sans and IBM Plex Mono with their SIL Open Font License notices. No external font requests are permitted.
+- **Build privacy:** Use `npm ci --ignore-scripts`; no dependency lifecycle scripts or build telemetry are needed to generate these assets.
+- **Runtime:** One redistributable Carbon sprite serves every build. No Pro/private icon build variant, hosted kit, token, icon JavaScript, or icon webfont is part of the router.
+- **Comparison artifacts:** Historical/private gallery tooling is separate from the router. Keep existing private-artwork and credential ignore guards; never publish licensed Pro artwork or tokens through a community gallery or public build.

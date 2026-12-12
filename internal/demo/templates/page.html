@@ -25,8 +25,8 @@
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
-            <p class="muted">{{.Detail}}</p><span class="status-label">{{if eq .Status
-              `warning`}}Warning{{else}}Example{{end}}</span>
+            <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{if and .InterfaceDetail (eq .TabID `overview`)}}<section aria-label="Interface summary">
@@ -34,8 +34,8 @@
             class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
-            <p class="muted">{{.Detail}}</p><span class="status-label">{{if eq .Status
-              `warning`}}Warning{{else}}Healthy{{end}}</span>
+            <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{with .Chart}}
@@ -72,22 +72,15 @@
         {{end}}
       </section>
       {{end}}
-      {{if and .Shell.Live (eq .Path `/system`) (eq .TabID `resources`)}}
+      {{if and .ResourceCharts (eq .TabID `resources`)}}
       <div class="live-charts-grid">
-        <section class="card analytics" aria-labelledby="power-chart-title">
+        {{range $i, $chart := .ResourceCharts}}<section class="card analytics" aria-labelledby="resource-chart-title-{{$i}}">
           <div class="card-heading">
-            <h2 id="power-chart-title">Board power · USB Power Delivery</h2>
+            <h2 id="resource-chart-title-{{$i}}">{{$chart.Title}}</h2>
             <span class="source">Live</span>
           </div>
-          <vy-chart id="sys-power-chart" data-metric="sys:power" data-range="{{.RangeID}}" data-mode="line" data-unit="W" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
-        </section>
-        <section class="card analytics" aria-labelledby="temp-chart-title">
-          <div class="card-heading">
-            <h2 id="temp-chart-title">Peak thermal</h2>
-            <span class="source">Live</span>
-          </div>
-          <vy-chart id="sys-temp-chart" data-metric="sys:temp" data-range="{{.RangeID}}" data-mode="line" data-unit="°C" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
-        </section>
+          <vy-chart id="resource-chart-{{$i}}" data-metric="{{$chart.Metric}}" data-range="{{$.RangeID}}" data-mode="{{$chart.Mode}}" data-unit="{{$chart.Unit}}" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
+        </section>{{end}}
       </div>
       {{end}}
       {{range .EvidencePanels}}<section class="card analytics">
@@ -272,18 +265,17 @@
       {{if .PhysicalPorts}}
       <section class="card analytics" aria-labelledby="ports-title">
         <div class="card-heading">
-          <h2 id="ports-title">Physical front panel · Mono Gateway</h2><span class="source">3× 1G RJ45 · 2× 10G
-            SFP+</span>
+          <h2 id="ports-title">{{if .Shell.Live}}Detected Ethernet interfaces{{else}}Physical front panel · Mono Gateway{{end}}</h2><span class="source">{{if .Shell.Live}}Kernel inventory{{else}}3× 1G RJ45 · 2× 10G SFP+{{end}}</span>
         </div>
         <ul class="port-strip" aria-label="Physical router ports">
           {{range .PhysicalPorts}}
           <li><a class="port-tile {{if eq .Status `Up`}}port-up{{else}}port-down{{end}}" href="{{.Href}}">
               <div class="port-top">
                 <strong class="mono">{{.Name}}</strong>
-                <span class="port-connector">{{.Connector}}</span>
+                {{if .Connector}}<span class="port-connector">{{.Connector}}</span>{{end}}
               </div>
               <div class="port-status">
-                <span class="status-dot {{if eq .Status `Up`}}dot-ok{{else}}dot-crit{{end}}" aria-hidden="true"></span>
+                {{template "status-icon" .Status}}
                 <span>{{if eq .Status `Up`}}{{.Speed}} · {{.SL}}{{else}}No carrier · {{.SL}}{{end}}</span>
               </div>
               <span class="port-desc">{{.Description}}</span>
@@ -405,19 +397,12 @@
                   <ul class="addr-list">{{if and .MAC (ne .MAC `n/a`)}}<li class="addr-item addr-mac"><span
                         class="scope-tag mono scope-mac">MAC</span><span class="mono addr-cidr">{{.MAC}}</span><button
                         class="copy-icon-btn" type="button" data-copy="{{.MAC}}"
-                        aria-label="Copy {{$record.Name}} MAC address" title="Copy {{.MAC}}"><svg viewBox="0 0 16 16"
-                          aria-hidden="true">
-                          <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" />
-                          <path d="M3 11H2V2h9v1" fill="none" stroke="currentColor" stroke-width="1.4" />
-                        </svg></button></li>{{end}}{{range $ai, $addr := .Addresses}}<li class="addr-item"><span
+                        aria-label="Copy {{$record.Name}} MAC address" title="Copy {{.MAC}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}{{range $ai, $addr := .Addresses}}<li class="addr-item"><span
                         class="scope-tag mono scope-{{if eq $addr.Scope `IPv4`}}ipv4{{else if eq $addr.Scope `IPv6 GUA`}}gua{{else if eq $addr.Scope `IPv6 ULA`}}ula{{else if eq $addr.Scope `IPv6 LLA`}}ll{{else}}ipv6{{end}}">{{$addr.Scope}}</span><span
                         class="mono addr-cidr">{{$addr.CIDR}}{{if $addr.Peer}} <span class="addr-peer">↔ {{$addr.Peer}}</span>{{end}}</span>{{if $addr.Meta}}<span class="addr-meta">{{$addr.Meta}}</span>{{end}}<button class="copy-icon-btn" type="button"
                         data-copy="{{$addr.CIDR}}"
                         aria-label="{{if eq $ai 0}}Copy {{$record.Name}} address{{else}}Copy {{$record.Name}} {{$addr.Scope}} address{{end}}"
-                        title="Copy {{$addr.CIDR}}"><svg viewBox="0 0 16 16" aria-hidden="true">
-                          <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" />
-                          <path d="M3 11H2V2h9v1" fill="none" stroke="currentColor" stroke-width="1.4" />
-                        </svg></button></li>{{end}}</ul>
+                        title="Copy {{$addr.CIDR}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}</ul>
                   {{else}}<span class="muted">—</span>{{end}}
                 </td>
                 <td class="mono" data-column="1">{{index .Values 1}}</td>
@@ -465,19 +450,12 @@
                   <ul class="addr-list">{{if and .MAC (ne .MAC `n/a`)}}<li class="addr-item addr-mac"><span
                         class="scope-tag mono scope-mac">MAC</span><span class="mono addr-cidr">{{.MAC}}</span><button
                         class="copy-icon-btn" type="button" data-copy="{{.MAC}}"
-                        aria-label="Copy {{$record.Name}} MAC address" title="Copy {{.MAC}}"><svg viewBox="0 0 16 16"
-                          aria-hidden="true">
-                          <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" />
-                          <path d="M3 11H2V2h9v1" fill="none" stroke="currentColor" stroke-width="1.4" />
-                        </svg></button></li>{{end}}{{range $ai, $addr := .Addresses}}<li class="addr-item"><span
+                        aria-label="Copy {{$record.Name}} MAC address" title="Copy {{.MAC}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}{{range $ai, $addr := .Addresses}}<li class="addr-item"><span
                         class="scope-tag mono scope-{{if eq $addr.Scope `IPv4`}}ipv4{{else if eq $addr.Scope `IPv6 GUA`}}gua{{else if eq $addr.Scope `IPv6 ULA`}}ula{{else if eq $addr.Scope `IPv6 LLA`}}ll{{else}}ipv6{{end}}">{{$addr.Scope}}</span><span
                         class="mono addr-cidr">{{$addr.CIDR}}{{if $addr.Peer}} <span class="addr-peer">↔ {{$addr.Peer}}</span>{{end}}</span>{{if $addr.Meta}}<span class="addr-meta">{{$addr.Meta}}</span>{{end}}<button class="copy-icon-btn" type="button"
                         data-copy="{{$addr.CIDR}}"
                         aria-label="{{if eq $ai 0}}Copy {{$record.Name}} address{{else}}Copy {{$record.Name}} {{$addr.Scope}} address{{end}}"
-                        title="Copy {{$addr.CIDR}}"><svg viewBox="0 0 16 16" aria-hidden="true">
-                          <rect x="5" y="5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" />
-                          <path d="M3 11H2V2h9v1" fill="none" stroke="currentColor" stroke-width="1.4" />
-                        </svg></button></li>{{end}}</ul>
+                        title="Copy {{$addr.CIDR}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}</ul>
                   {{else}}<span class="muted">—</span>{{end}}
                 </td>
                 <td class="mono" data-column="1">{{index .Values 1}}</td>

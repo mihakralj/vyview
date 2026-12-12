@@ -118,8 +118,9 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		// Structural read-only guarantee: only GET/HEAD permitted on the data plane.
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		analysis := r.Method == http.MethodPost && (r.URL.Path == "/api/ai/models" || r.URL.Path == "/api/ai/review")
+		// Analysis POSTs carry transient secrets, never router mutations.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !analysis {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -135,6 +136,10 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 		// Validate session cookie in "vyos" mode.
 		if m.cfg.Mode != "mtls" {
 			if sess, ok := m.validateSession(r); ok {
+				if analysis && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
+					http.Error(w, "invalid CSRF token", http.StatusForbidden)
+					return
+				}
 				ctx := context.WithValue(r.Context(), ctxUserKey, sess.user)
 				ctx = context.WithValue(ctx, ctxCSRFKey, sess.csrf)
 				next.ServeHTTP(w, r.WithContext(ctx))

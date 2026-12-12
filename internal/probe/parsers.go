@@ -116,20 +116,20 @@ type WGSnapshot struct {
 }
 
 type ModuleInfo struct {
-	Interface   string  `json:"interface"`
-	Identifier  string  `json:"identifier,omitempty"`
-	Connector   string  `json:"connector,omitempty"`
-	Transceiver string  `json:"transceiver,omitempty"`
-	Vendor      string  `json:"vendor,omitempty"`
-	PartNumber  string  `json:"part_number,omitempty"`
-	Serial      string  `json:"serial,omitempty"`
-	Length      string  `json:"length,omitempty"`
-	HasDOM      bool    `json:"has_dom"`
-	TempC       float64 `json:"temp_c,omitempty"`
-	VoltageV    float64 `json:"voltage_v,omitempty"`
-	BiasMA      float64 `json:"bias_ma,omitempty"`
-	TxPowerDBm  float64 `json:"tx_power_dbm,omitempty"`
-	RxPowerDBm  float64 `json:"rx_power_dbm,omitempty"`
+	Interface   string   `json:"interface"`
+	Identifier  string   `json:"identifier,omitempty"`
+	Connector   string   `json:"connector,omitempty"`
+	Transceiver string   `json:"transceiver,omitempty"`
+	Vendor      string   `json:"vendor,omitempty"`
+	PartNumber  string   `json:"part_number,omitempty"`
+	Serial      string   `json:"serial,omitempty"`
+	Length      string   `json:"length,omitempty"`
+	HasDOM      bool     `json:"has_dom"`
+	TempC       *float64 `json:"temp_c,omitempty"`
+	VoltageV    *float64 `json:"voltage_v,omitempty"`
+	BiasMA      *float64 `json:"bias_ma,omitempty"`
+	TxPowerDBm  *float64 `json:"tx_power_dbm,omitempty"`
+	RxPowerDBm  *float64 `json:"rx_power_dbm,omitempty"`
 }
 
 // ParseNftJSON decodes `nft -j list ruleset` into rules with counters and flowtables.
@@ -176,12 +176,12 @@ func ParseNftJSON(raw []byte) NftSnapshot {
 		}
 		if ruleRaw, ok := item["rule"]; ok {
 			var r struct {
-				Family  string                   `json:"family"`
-				Table   string                   `json:"table"`
-				Chain   string                   `json:"chain"`
-				Handle  int64                    `json:"handle"`
-				Comment string                   `json:"comment"`
-				Expr    []map[string]any         `json:"expr"`
+				Family  string           `json:"family"`
+				Table   string           `json:"table"`
+				Chain   string           `json:"chain"`
+				Handle  int64            `json:"handle"`
+				Comment string           `json:"comment"`
+				Expr    []map[string]any `json:"expr"`
 			}
 			if err := json.Unmarshal(ruleRaw, &r); err != nil {
 				continue
@@ -662,27 +662,27 @@ func ParseEthtoolModule(iface, text string) ModuleInfo {
 			}
 		case "Module temperature":
 			if f, ok := parseLeadingFloat(val); ok {
-				info.TempC = f
+				info.TempC = &f
 				info.HasDOM = true
 			}
 		case "Module voltage":
 			if f, ok := parseLeadingFloat(val); ok {
-				info.VoltageV = f
+				info.VoltageV = &f
 				info.HasDOM = true
 			}
 		case "Laser bias current":
 			if f, ok := parseLeadingFloat(val); ok {
-				info.BiasMA = f
+				info.BiasMA = &f
 				info.HasDOM = true
 			}
 		case "Laser output power":
 			if f, ok := parseDBm(val); ok {
-				info.TxPowerDBm = f
+				info.TxPowerDBm = &f
 				info.HasDOM = true
 			}
 		case "Receiver signal average optical power":
 			if f, ok := parseDBm(val); ok {
-				info.RxPowerDBm = f
+				info.RxPowerDBm = &f
 				info.HasDOM = true
 			}
 		}

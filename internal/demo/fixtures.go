@@ -233,7 +233,7 @@ func fixturePages() map[string]Page {
 			}},
 			{"probes", "Probe comparison", []string{"Idle", "Loaded", "Grade"}, []Record{row("wan-latency", "WAN latency", "Healthy", "Example bufferbloat grade is based on the difference between idle and loaded RTT.", "/diagnostics", "8.4 ms", "16.2 ms", "A")}},
 		}},
-		"/dataplane": {Title: "Dataplane (ASK2)", Description: "Simulated optional acceleration module; no hardware is attached.", Source: "ASK2 capability snapshot", Sections: []Section{
+		"/dataplane": {Title: "Dataplane", Description: "Simulated optional acceleration module; no hardware is attached.", Source: "ASK2 capability snapshot", Sections: []Section{
 			{"offload", "Offload", []string{"Flows", "Share"}, []Record{
 				row("hardware", "Hardware path", "Active", "Example traffic handled by the accelerated path.", "/conntrack", "9.9k", "93.8%"),
 				row("software", "Software path", "Active", "Example flows handled by the kernel.", "/conntrack", "654", "6.2%"),

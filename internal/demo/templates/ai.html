@@ -1,0 +1,66 @@
+{{template "head" .Shell}}
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app">
+  {{template "rail" .Shell}}
+  <div class="workspace">
+    {{template "topbar" .Shell}}
+    <main id="main" class="content">
+      <div class="page-heading"><div><h1>AI Diagnostics</h1><p>Review router evidence with your chosen model. Advice only; nothing is applied to the router.</p></div></div>
+      <div class="ai-workspace" data-ai data-csrf="{{.CSRF}}">
+        <noscript><p class="empty">AI Diagnostics requires JavaScript. API keys are held only in this page, not saved in router configuration.</p></noscript>
+        <form id="ai-connection" method="post" action="/ai-diagnostics" autocomplete="off">
+          <fieldset id="ai-connection-fields" class="ai-fields">
+            <legend>Connection</legend>
+            <div class="ai-connection-grid">
+              <div><label for="ai-key">API key</label><input id="ai-key" type="password" maxlength="1024" autocomplete="off" spellcheck="false" aria-describedby="ai-key-help"><small id="ai-key-help">Not saved. Leave empty only for a keyless custom server.</small></div>
+              <div><label for="ai-provider">Provider</label><select id="ai-provider" aria-describedby="ai-provider-help">
+                <option value="auto">Detect from key</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option>
+                <option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="groq">Groq</option>
+                <option value="deepseek">DeepSeek</option><option value="mistral">Mistral</option><option value="custom">Custom endpoint</option>
+              </select><small id="ai-provider-help">Ambiguous keys require an explicit selection.</small></div>
+              <div><label for="ai-model">Model</label><select id="ai-model" disabled aria-describedby="ai-model-help"><option value="">Check endpoint first</option></select><small id="ai-model-help">Loaded from the endpoint. Choose a text-capable model.</small></div>
+            </div>
+            <div id="ai-custom" hidden>
+              <label for="ai-endpoint">OpenAI-compatible API base URL<input id="ai-endpoint" type="url" maxlength="2048" placeholder="http://localhost:11434/v1" spellcheck="false" aria-describedby="ai-endpoint-help"></label>
+              <p id="ai-endpoint-help" class="muted">Reached from the router, not your browser. Local and private addresses are allowed. Use only a trusted endpoint; HTTP sends the key and context without encryption.</p>
+            </div>
+            <div class="ai-actions"><button type="submit" id="ai-check">Check endpoint</button><span id="ai-connection-status" role="status">No endpoint checked. No data has been sent.</span></div>
+          </fieldset>
+        </form>
+        <form id="ai-review" method="post" action="/ai-diagnostics">
+          <fieldset id="ai-review-fields" class="ai-fields">
+            <legend>Review</legend>
+            <p class="muted">Start with a predefined prompt or write your own.</p>
+            <div class="ai-presets" role="group" aria-label="Predefined prompts">
+              <button type="button" data-ai-preset="security" aria-pressed="false">Security review</button>
+              <button type="button" data-ai-preset="optimization" aria-pressed="false">Optimization review</button>
+              <button type="button" data-ai-preset="health" aria-pressed="false">Health review</button>
+            </div>
+            <label for="ai-prompt">Your prompt<textarea id="ai-prompt" rows="5" maxlength="8000" placeholder="What would you like to understand about this router?" aria-describedby="ai-prompt-help"></textarea></label>
+            <p id="ai-prompt-help" class="muted">Do not include secrets or identifying information. Your prompt is sent exactly as entered.</p>
+            <label class="ai-preview-toggle"><input id="ai-preview" type="checkbox">Preview context before sending</label>
+            <div id="ai-context-panel" hidden>
+              <div class="ai-actions"><h2>Context to send</h2><button id="ai-refresh-context" type="button">Refresh context</button></div>
+              <p class="muted">This exact snapshot will be sent with your prompt. It expires after 10 minutes.</p>
+              <pre id="ai-context" tabindex="0" aria-label="Diagnostic context"></pre>
+            </div>
+            <p class="ai-disclosure">{{if not .Live}}This page uses simulated demo evidence. {{end}}Sending a review shares your prompt and a minimized snapshot with the selected endpoint. The snapshot includes available measurements and configured firewall summaries, but no raw configuration, logs, addresses, names or keys. API charges may apply.</p>
+            <p id="ai-insecure" class="ai-warning" hidden>This dashboard is using HTTP. Use HTTPS or an SSH tunnel to protect the key between your browser and vyview.</p>
+          </fieldset>
+          <div class="ai-actions"><button type="submit" id="ai-send" class="ai-primary" disabled>Send review</button><button type="button" id="ai-cancel" hidden>Cancel request</button><span id="ai-progress" role="status"></span></div>
+        </form>
+        <p id="ai-error" class="ai-error" role="alert" hidden></p>
+        <section id="ai-result" class="ai-result" aria-labelledby="ai-result-heading" hidden>
+          <h2 id="ai-result-heading">Review result</h2>
+          <p id="ai-result-meta" class="muted"></p>
+          <p class="muted">AI advice can be incorrect. Verify evidence and recommendations before making any manual changes.</p>
+          <p id="ai-truncated" class="ai-warning" hidden>The response reached its output limit. Ask a narrower question for a complete review.</p>
+          <div id="ai-answer" class="ai-answer" tabindex="0"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+{{template "mobile" .Shell}}
+</body>
+</html>

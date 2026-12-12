@@ -2,9 +2,23 @@
 
 > **Primary Questions:** *"Who is using bandwidth?"* and *"What devices are visible to my router?"* (OT asset inventory) · **Routes:** `/clients`, `/clients/{id}`, `/conntrack`
 
+> **Navigation:** The device index, new devices, top talkers, and usage live in the **Hosts** lens. Conntrack and NAT inspection map to `system › conntrack` and the configured `nat` paths; QoS maps to `qos`. Existing `/clients` and `/conntrack` routes remain unchanged until an implementation migrates them.
+
 ---
 
 ## Layout & Key Views
+
+### Hosts Lens (target views)
+
+- **One merged device index.** Kea leases and reservations, netlink ARP/NDP neighbours, local DNS names, and OUI vendors are merged into one record per device. Show lease state and neighbour state separately; a lease's *online* flag is not reliable on its own. The same index powers the [CLI-shaped command palette](../information-architecture.md#2-cli-shaped-command-palette) and the table filter.
+- **All Devices:** Searchable table with IP (v4/v6), hostname, MAC and vendor, VLAN, lease remaining or `static` / `ARP only`, first seen, last seen, live rate, and `24 h` usage.
+- **Device Detail** (`/clients/{id}`): IP, MAC, vendor, hostname, VLAN, first seen, last seen, live rate, `24 h` and `30 d` usage, top flows, and firewall hits.
+- **New Devices:** MACs first seen in the last `24 h` (and a longer review window), with the DHCP or ARP source that revealed them.
+- **Top Talkers:** Live ranking as a `%` of WAN capacity with raw rates secondary; windows `10m` / `1h` / `24h`; per-period totals from the same conntrack source so live and historical values reconcile.
+- **Usage History:** Per-device daily byte totals for `30 d` and the billing cycle.
+- Report `Wi-Fi` only when a local Wi-Fi or AP integration is the source. Wi-Fi management and device pausing are out of scope.
+
+### Traffic and Conntrack Views
 
 Uses **one rich inventory table plus purpose-built visualizations** — never repeating client data 3× across separate "Client identity evidence", "At a glance", and "Records" blocks:
 
@@ -19,7 +33,9 @@ Uses **one rich inventory table plus purpose-built visualizations** — never re
 
 - **Two-Plane Per-Client Accounting (`10 s`):** Aggregates `CTNETLINK` `NEW`/`DESTROY` events and periodic stats, reconciled with the ASK2 hardware flow table (`ynl --family ask`) by client IP so hardware-offloaded flows are never under-reported.
 - **Bounded Cardinality:** Tracks top `50` clients + `other` via a constant-RAM **Space-Saving / Heavy-Hitter Top-K sketch**.
-- **Identity Enrichment (`30–60 s`):** Kea DHCP leases, `RTM_GETNEIGH`, `lldpcli`, and OUI database.
+- **Identity Enrichment (`5–10 s` for the device index, `30–60 s` for LLDP):** Kea control socket leases and reservations, `RTM_GETNEIGH`, lldpd, and the OUI database.
+- **Persisted stores:** first-seen MACs and per-host daily byte totals, within the `vyview.ring` retention budget.
+- **Cost:** `nf_conntrack_acct=1` and per-host aggregation must be profiled on the LS1046A `A72` before the `1–2 s` Overview top-talker cadence is committed.
 
 ---
 

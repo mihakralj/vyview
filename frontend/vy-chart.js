@@ -5,6 +5,12 @@ const cssVar = (name, fallback) => {
   return val || fallback
 }
 
+const seriesDash = (label, index) => {
+  if (/^(tx|transmit|upload)$/i.test(label)) return [6, 4]
+  if (/^(rx|receive|download)$/i.test(label)) return []
+  return [[], [6, 4], [2, 3], [8, 3, 2, 3], [10, 4]][index % 5]
+}
+
 const hexToRgba = (color, alpha) => {
   if (color.startsWith('#') && color.length === 7) {
     const r = parseInt(color.slice(1, 3), 16)
@@ -175,6 +181,7 @@ class VyChart extends HTMLElement {
       const sOpt = {
         label: sm.label || `Series ${i + 1}`,
         stroke,
+        dash: seriesDash(sm.label || '', i),
         width: isBtop ? 1.75 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
         fill: showFill ? hexToRgba(stroke, isBtop ? 0.22 : 0.16) : undefined,
         points: { show: false },
@@ -235,14 +242,14 @@ class VyChart extends HTMLElement {
           stroke: axisColor,
           grid: { stroke: gridColor, width: 1 },
           ticks: { stroke: gridColor, width: 1 },
-          font: '11px "IBM Plex Mono", monospace',
+          font: '12px "IBM Plex Sans", sans-serif',
         },
         {
           stroke: axisColor,
           size: 56,
           grid: { stroke: gridColor, width: 1 },
           ticks: { stroke: gridColor, width: 1 },
-          font: '11px "IBM Plex Mono", monospace',
+          font: '12px "IBM Plex Sans", sans-serif',
           values: (_u, splits) => splits.map((v) => formatAxisTick(v, unit)),
         },
       ],
@@ -291,14 +298,31 @@ class VyChart extends HTMLElement {
     const seriesMeta = this._meta.series || []
     const defaultTokens = ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5']
     const timeStr = new Date(tsArr[i] * 1000).toLocaleTimeString([], { hour12: false })
-    const parts = [`<span class="vy-ro-time">${timeStr}</span>`]
+    const time = document.createElement('span')
+    time.className = 'vy-ro-time'
+    time.textContent = timeStr
+    const parts = [time]
     for (let s = 1; s < this._data.length; s++) {
       const sm = seriesMeta[s - 1] || {}
       const color = cssVar(sm.color || defaultTokens[(s - 1) % defaultTokens.length], '#22d3ee')
-      const valStr = formatUnit(this._data[s][i], unit)
-      parts.push(`<span class="vy-ro-item"><i class="vy-ro-dot" style="background:${color}"></i>${sm.label || ''}: <strong>${valStr}</strong></span>`)
+      const item = document.createElement('span')
+      item.className = 'vy-ro-item'
+      const swatch = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      swatch.setAttribute('class', 'vy-ro-dot')
+      swatch.setAttribute('viewBox', '0 0 24 12')
+      swatch.setAttribute('aria-hidden', 'true')
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      line.setAttribute('d', 'M0 6H24')
+      line.setAttribute('stroke', color)
+      line.setAttribute('stroke-width', '3')
+      line.setAttribute('stroke-dasharray', seriesDash(sm.label || '', s - 1).join(' ') || 'none')
+      swatch.append(line)
+      const value = document.createElement('strong')
+      value.textContent = formatUnit(this._data[s][i], unit)
+      item.append(swatch, `${sm.label || `Series ${s}`}: `, value)
+      parts.push(item)
     }
-    this._readout.innerHTML = parts.join('')
+    this._readout.replaceChildren(...parts)
   }
 
   _handleTick(tick) {

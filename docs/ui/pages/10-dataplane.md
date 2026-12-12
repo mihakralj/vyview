@@ -1,28 +1,27 @@
 # Dataplane / Acceleration
 
-> **Primary Question:** *"How much traffic is hardware-accelerated, are silicon pools/queues healthy, and why are remaining flows hitting the CPU?"* · **Route:** `/acceleration`
+> **Primary Question:** *"How much traffic is hardware-accelerated, are silicon pools/queues healthy, and why are remaining flows hitting the CPU?"* · **Navigation:** `system › acceleration`; configured flowtables map to `firewall › flowtable`, and VPP may map to its configured root · **Route:** `/acceleration`
 
 ---
 
-## Capability-Detected Tree Structure
+## Capability-Detected Views
 
-Designed from day one for any single or multi-accelerator VyOS box (`LS1046A`, `x86_64`, `QAT`, `VPP`, `AF_XDP`) — never hard-coded to ASK2:
+Designed for any supported single or multi-accelerator VyOS box (`LS1046A`, `x86_64`, `QAT`, `VPP`, `AF_XDP`) — never hard-coded to ASK2. This view does not add a separate navigation root:
 
-```text
-Dataplane / Acceleration
-├── Summary                  ← always first: per-port packet path + offload ratio (flows, packets, AND bytes)
-├── Forwarding
-│   ├── ASK2                 ← NXP LS1046A / Mono Gateway (FMan / QMan / BMan / CEETM / wgfp_rx)
-│   ├── VPP                  ← supported NICs / x86 (VPP stats segment)
-│   ├── Flowtable (SW / HW)  ← nftables flowtables when configured
-│   └── AF_XDP               ← active XDP programs & AF_XDP sockets (marking AF_XDP ZC zero-copy)
-├── Crypto
-│   ├── CAAM                 ← e.g., LS1046A / Mono (IPsec/TLS HW crypto jobs vs. xfrm fallback)
-│   └── QAT                  ← e.g., Intel Atom C3000 / Rangeley
-└── Other                    ← unrecognized acceleration (ethtool -k, /proc/crypto, unexplained [HW_OFFLOAD])
+```mermaid
+flowchart TD
+    S["system › acceleration"]
+    S --> SUM[Summary]
+    S --> ASK2[ASK2]
+    S --> CAAM[CAAM]
+    S --> QAT[QAT]
+    S --> AF[AF_XDP]
+    F["firewall › flowtable"] --> SW[Flowtable status]
+    V["Configured VPP root"] --> VPP[VPP telemetry]
 ```
 
-- Empty groups disappear automatically. If only one accelerator is detected, navigate directly to its view without an intermediate tree. If none exist, hide the section or show `"Kernel only"`.
+- Empty hardware groups disappear automatically. If one accelerator has usable telemetry, navigate directly to its view. With no hardware telemetry, retain independently available software conntrack/flowtable information, without empty hardware tabs or an assumed hardware/software split. Hide the navigation/search entry when the whole section has no usable source data. The prototype route is `/dataplane`; `/acceleration` remains the target route.
+- Re-evaluate each source after collection. Hide failed or removed hardware readings rather than preserving stale values. Driver/module presence alone is not telemetry; configuration proves configuration, not active offloading. Measured zero flow counts remain visible.
 
 ---
 

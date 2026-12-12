@@ -84,10 +84,12 @@ type FanSensor struct {
 }
 
 type PowerSensor struct {
-	Name  string
-	Watts float64
-	Volts float64
-	Amps  float64
+	Name     string
+	Watts    float64
+	Volts    float64
+	Amps     float64
+	HasVolts bool
+	HasAmps  bool
 }
 
 type BlockWear struct {
@@ -401,9 +403,11 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 				}
 				if mv, ok := readInt64(root, path.Join(dir, "in1_input")); ok && mv > 0 {
 					ps.Volts = float64(mv) / 1000.0
+					ps.HasVolts = true
 				}
 				if ma, ok := readInt64(root, path.Join(dir, "curr1_input")); ok && ma >= 0 {
 					ps.Amps = float64(ma) / 1000.0
+					ps.HasAmps = true
 				}
 				powers = append(powers, ps)
 			}

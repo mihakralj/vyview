@@ -1,27 +1,21 @@
-.PHONY: check css browser security sbom demo icons-free icons-pro demo-pro release-binaries
+.PHONY: check css browser security sbom demo icons release-binaries
 
 check: css
 	go test ./...
 
-css:
+css: icons
 	npm run check:css
 	npm run build:demo:css
 	npm run build:charts
 
-icons-free:
-	node scripts/build-icons.js free
-
-icons-pro:
-	node scripts/build-icons.js pro
+icons:
+	npm run build:icons
 
 browser: css
 	npm run test:browser
 
 demo: css
 	go run ./cmd/vyview
-
-demo-pro: css icons-pro
-	go run -tags fapro ./cmd/vyview
 
 release-binaries: css
 	mkdir -p dist

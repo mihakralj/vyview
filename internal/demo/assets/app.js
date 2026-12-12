@@ -126,7 +126,7 @@ if (replay) {
 // Real-time SSE fragment updates in live router mode (strict CSP, zero eval).
 if (document.body.dataset.live === 'true' && typeof EventSource === 'function') {
   const path = window.location.pathname
-  if (path !== '/settings' && path !== '/search') {
+  if (path !== '/settings' && path !== '/search' && path !== '/ai-diagnostics') {
     const main = document.getElementById('main')
     const badge = document.querySelector('[data-live-badge]')
     const params = new URLSearchParams(window.location.search)
@@ -139,7 +139,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
 
     const setBadge = (label, ok) => {
       if (!badge) return
-      badge.innerHTML = `<span aria-hidden="true">●</span> ${label}`
+      badge.innerHTML = `<svg class="status-icon" aria-hidden="true" focusable="false"><use href="#icon-status-${ok ? 'ok' : 'warning'}"></use></svg> ${label}`
       badge.classList.toggle('live-badge', ok)
     }
 
@@ -219,10 +219,6 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         } catch {}
       })
       es.addEventListener('patch', (event) => {
-        const active = document.activeElement
-        if (active && main.contains(active) && active.matches('input, select, textarea')) {
-          return
-        }
         let payload
         try {
           payload = JSON.parse(event.data)
@@ -233,6 +229,13 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const tmp = document.createElement('div')
         tmp.innerHTML = payload.html
         morphChildren(main, tmp)
+        if (typeof payload.rail === 'string') {
+          const currentNav = document.querySelector('.rail nav[aria-label="Main navigation"]')
+          const railTemplate = document.createElement('div')
+          railTemplate.innerHTML = payload.rail
+          const nextNav = railTemplate.querySelector('.rail nav[aria-label="Main navigation"]')
+          if (currentNav && nextNav) morphChildren(currentNav, nextNav)
+        }
         // Re-apply saved column visibility without re-binding listeners.
         const chooser = document.querySelector('[data-columns]')
         if (chooser) {

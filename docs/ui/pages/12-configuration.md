@@ -1,12 +1,12 @@
 # Configuration
 
-> **Primary Question:** *"How is the router configured right now, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Routes:** `/config`, `/config/history`
+> **Primary Question:** *"How is the router configured right now, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Navigation:** Read-only `Configure` mode over the selected VyOS tree path; commit history maps to `system › commit` when supported · **Routes:** `/config`, `/config/history`
 
 ---
 
 ## Layout & Key Views
 
-Server-redacted configuration browser (config-as-code, strictly read-only in the web GUI; writes go via CLI or opt-in MCP `commit-confirm`):
+Server-redacted configuration inspector (config-as-code, strictly read-only in the web GUI; the selected tree path is shared with Operate mode; writes go via VyOS CLI or the separately governed opt-in MCP `commit-confirm` workflow):
 
 - **Collapsible Config Tree:** Real expandable/collapsible hierarchical tree matching `show configuration` (never a flat "Records" table), where live entity nodes link straight to their operational status pages (e.g., `interfaces ethernet eth0` → `Interfaces › eth0`).
 - **Set Commands (`Config as Code`):** Renders the full `set`-command list as **one copyable code block** (never one table row per command) with search/subtree filtering, JSON export tab, offline explain metadata, and **multi-vendor CLI cheat sheets** displaying equivalent commands for Juniper, Cisco, FortiGate, MikroTik, Hirschmann, and Siemens SCALANCE alongside VyOS.

@@ -28,14 +28,15 @@ type InterfaceRates struct {
 
 // Snapshot is an immutable point-in-time read view of the latest live router state.
 type Snapshot struct {
-	Timestamp  time.Time
-	Samples    int
-	System     system.Snapshot
-	Interfaces collect.InterfaceSnapshot
-	CPUTotal   float64
-	CPUCores   []float64
-	HasCPU     bool
-	Rates      map[string]InterfaceRates
+	Timestamp     time.Time
+	Samples       int
+	System        system.Snapshot
+	Interfaces    collect.InterfaceSnapshot
+	CPUTotal      float64
+	CPUCores      []float64
+	HasCPU        bool
+	HasThroughput bool
+	Rates         map[string]InterfaceRates
 }
 
 // SeriesPoint represents a single downsampled RX/TX point for overview/detail charts.
@@ -153,7 +154,7 @@ func NewStore(capacity int) *Store {
 		capacity = 3600
 	}
 	return &Store{
-		capacity:   capacity,
+		capacity:    capacity,
 		timestamps:  make([]time.Time, capacity),
 		cpuTotal:    make([]float64, capacity),
 		memUsedPct:  make([]float64, capacity),
@@ -241,6 +242,7 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 		s.minuteBucketSec = bucketSec
 	}
 
+	previousTS := s.latestTS
 	s.latestSys = sys
 	s.latestNet = netSnap
 	s.latestTS = ts
@@ -264,11 +266,12 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 			}
 		}
 	}
-	if len(sys.CPUs) > 0 {
-		s.lastCPUs = append(s.lastCPUs[:0], sys.CPUs...)
+	s.lastCPUs = append(s.lastCPUs[:0], sys.CPUs...)
+	s.hasCPU = gotCPU
+	if !gotCPU {
+		s.curCores = nil
 	}
 	if gotCPU {
-		s.hasCPU = true
 		s.curCPU = aggPct
 		s.curCores = append(s.curCores[:0], corePcts...)
 	}
@@ -321,6 +324,9 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 		if !ok {
 			ser = newIfaceSeries(s.capacity)
 			s.ifaces[iface.Name] = ser
+		}
+		if !ser.lastTS.Equal(previousTS) {
+			ser.hasLast = false
 		}
 		if ser.hasLast {
 			dt := ts.Sub(ser.lastTS).Seconds()
@@ -451,7 +457,7 @@ func (s *Store) Latest() (Snapshot, bool) {
 		Rates:      make(map[string]InterfaceRates, len(s.ifaces)),
 	}
 	for name, ser := range s.ifaces {
-		if ser.count == 0 {
+		if ser.count == 0 || !ser.timestamps[(ser.head-1+s.capacity)%s.capacity].Equal(s.latestTS) {
 			continue
 		}
 		lastIdx := (ser.head - 1 + s.capacity) % s.capacity
@@ -474,6 +480,10 @@ func (s *Store) Latest() (Snapshot, bool) {
 			TxDropWin: txDrop,
 			HasRate:   true,
 		}
+	}
+	if s.totalIface != nil && s.totalIface.count > 0 {
+		last := (s.totalIface.head - 1 + s.capacity) % s.capacity
+		snap.HasThroughput = s.totalIface.timestamps[last].Equal(s.latestTS)
 	}
 	return snap, true
 }
@@ -643,14 +653,14 @@ func (s *Store) CPUSeriesRange(rangeID string, buckets int) (labels []string, to
 
 // ColumnarSeries is native uPlot-compatible JSON returned by GET /api/series.
 type ColumnarSeries struct {
-	Metric     string             `json:"metric"`
-	Range      string             `json:"range"`
-	Unit       string             `json:"unit"`
-	Mode       string             `json:"mode"`
-	WindowSec  int                `json:"windowSec"`
-	Series     []ColumnarMeta     `json:"series"`
-	Timestamps []float64          `json:"timestamps"`
-	Values     [][]float64        `json:"values"`
+	Metric     string         `json:"metric"`
+	Range      string         `json:"range"`
+	Unit       string         `json:"unit"`
+	Mode       string         `json:"mode"`
+	WindowSec  int            `json:"windowSec"`
+	Series     []ColumnarMeta `json:"series"`
+	Timestamps []float64      `json:"timestamps"`
+	Values     [][]float64    `json:"values"`
 }
 
 type ColumnarMeta struct {
@@ -673,7 +683,7 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	}
 	metrics := make(map[string][]float64, len(s.ifaces)+4)
 	for name, ser := range s.ifaces {
-		if ser.count == 0 {
+		if ser.count == 0 || !ser.timestamps[(ser.head-1+s.capacity)%s.capacity].Equal(s.latestTS) {
 			continue
 		}
 		last := (ser.head - 1 + s.capacity) % s.capacity
@@ -681,7 +691,9 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	}
 	if s.totalIface != nil && s.totalIface.count > 0 {
 		last := (s.totalIface.head - 1 + s.capacity) % s.capacity
-		metrics["iface:all"] = []float64{s.totalIface.txBps[last], s.totalIface.rxBps[last]}
+		if s.totalIface.timestamps[last].Equal(s.latestTS) {
+			metrics["iface:all"] = []float64{s.totalIface.txBps[last], s.totalIface.rxBps[last]}
+		}
 	}
 	if s.hasCPU {
 		vals := make([]float64, 0, 1+len(s.curCores))
@@ -860,7 +872,10 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 	case metric == "sys:power" || metric == "sys:temp":
 		var ramTS, ramV []float64
 		src := s.powerInputW
-		label, unit, color, diskKey := "USB Power Delivery", "W", "--chart-3", "sys:power:input_w"
+		label, unit, color, diskKey := "Power", "W", "--chart-3", "sys:power:input_w"
+		if len(s.latestSys.PowerRails) > 0 {
+			label = s.latestSys.PowerRails[0].Name
+		}
 		if metric == "sys:temp" {
 			src = s.tempMaxC
 			label, unit, color, diskKey = "Peak thermal", "°C", "--chart-5", "sys:temp:max_c"

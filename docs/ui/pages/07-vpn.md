@@ -1,6 +1,6 @@
 # VPN
 
-> **Primary Question:** *"Are my VPN tunnels and peers up, encrypted in hardware where supported, and passing traffic?"* · **Route:** `/vpn`
+> **Primary Question:** *"Are my VPN tunnels and peers up, encrypted in hardware where supported, and passing traffic?"* · **Navigation:** Configured tunnel interfaces map under `interfaces`; other supported VPN configuration maps to its installed VyOS root · **Route:** `/vpn`
 
 ---
 

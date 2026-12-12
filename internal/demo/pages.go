@@ -21,11 +21,12 @@ type Provider interface {
 // ShellMeta allows a Provider (such as the live on-box adapter) to supply real router
 // identity and live mode chrome labels without breaking the default demo Fixtures.
 type ShellMeta struct {
-	Live       bool
-	Hostname   string
-	Footer     string
-	User       string
-	LogoutCSRF string
+	Live        bool
+	Hostname    string
+	Footer      string
+	User        string
+	LogoutCSRF  string
+	HiddenPaths map[string]bool
 }
 
 // MetaProvider is optionally implemented by live providers to customize shell chrome.
@@ -86,6 +87,7 @@ type Page struct {
 	PhysicalPorts                    []PhysicalPort
 	ConfigTree                       []ConfigNode
 	SetBlock                         string
+	ResourceCharts                   []Series
 }
 
 type ZonePolicy struct {
@@ -193,6 +195,17 @@ type NavItem struct {
 	Current           bool
 }
 
+// NavSection is one rail destination. Its link opens the first available view; the
+// remaining views of the section are listed beneath it while the section is open.
+type NavSection struct {
+	Title, Href, Icon string
+	Current           bool // the displayed page belongs to this section
+	Primary           bool // the displayed page is the section's own link target
+	Open              bool
+	Footer            bool
+	Items             []NavItem
+}
+
 type CategoryItem struct {
 	NavItem
 	Count int
@@ -204,7 +217,8 @@ type Shell struct {
 	Hostname, Footer                  string
 	User, LogoutCSRF                  string
 	AssetVer                          string
-	Nav, Mobile                       []NavItem
+	Rail                              []NavSection
+	Mobile                            []NavItem
 	SearchURL, Home                   string
 }
 
@@ -234,26 +248,77 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 		AssetVer:  assetVersion,
 		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
+	items := map[string]NavItem{}
 	for _, dest := range destinations {
+		if meta.HiddenPaths[dest.Path] {
+			continue
+		}
 		item := NavItem{dest.Title, viewURLMode(meta.Live, dest.Path, scenario, rangeID, "scoutTheme", theme), dest.Icon,
 			path == dest.Path || (dest.Path != "/" && strings.HasPrefix(path, dest.Path+"/"))}
-		s.Nav = append(s.Nav, item)
-		switch dest.Path {
-		case "/", "/interfaces", "/clients", "/health":
+		items[dest.Path] = item
+	}
+	for _, entry := range mobileBar {
+		if item, ok := items[entry.Path]; ok {
+			item.Title = entry.Title
 			s.Mobile = append(s.Mobile, item)
 		}
 	}
-	s.Mobile = append(s.Mobile, NavItem{"More", s.SearchURL, "fa-list-timeline", path == "/search"})
+	for _, def := range railSections {
+		var views []NavItem
+		for _, viewPath := range def.Paths {
+			if item, ok := items[viewPath]; ok {
+				views = append(views, item)
+			}
+		}
+		if len(views) == 0 {
+			continue
+		}
+		section := NavSection{Title: def.Title, Href: views[0].Href, Icon: def.Icon, Primary: views[0].Current, Footer: def.Footer,
+			Items: views[1:]}
+		for _, view := range views {
+			section.Current = section.Current || view.Current
+		}
+		section.Open = section.Current
+		s.Rail = append(s.Rail, section)
+	}
+	s.Mobile = append(s.Mobile, NavItem{"More", s.SearchURL, "icon-logs", path == "/search"})
 	return s
 }
 
+type railSection struct {
+	Title, Icon string
+	Paths       []string
+	Footer      bool
+}
+
+// railSections orders the rail by operator question (see docs/ui/information-architecture.md).
+// The first path is the section's landing view; later paths become its sub-views.
+var railSections = []railSection{
+	{Title: "Overview", Icon: "icon-overview", Paths: []string{"/", "/health"}},
+	{Title: "Internet", Icon: "icon-internet", Paths: []string{"/diagnostics"}},
+	{Title: "Clients", Icon: "icon-clients", Paths: []string{"/clients"}},
+	{Title: "Traffic", Icon: "icon-connections", Paths: []string{"/conntrack", "/qos"}},
+	{Title: "Security", Icon: "icon-firewall", Paths: []string{"/firewall"}},
+	{Title: "Services", Icon: "icon-services", Paths: []string{"/services", "/vpn/wireguard", "/routing"}},
+	{Title: "Network", Icon: "icon-ethernet", Paths: []string{"/interfaces", "/topology", "/dataplane"}},
+	{Title: "System", Icon: "icon-router", Paths: []string{"/system", "/config", "/logs", "/ai-diagnostics"}},
+	{Title: "Settings", Icon: "icon-settings", Paths: []string{"/settings"}, Footer: true},
+}
+
+// mobileBar is the fixed bottom navigation; More is appended by shellWithMeta.
+var mobileBar = []Destination{
+	{Path: "/", Title: "Overview"}, {Path: "/diagnostics", Title: "Internet"},
+	{Path: "/clients", Title: "Clients"}, {Path: "/logs", Title: "Events"},
+}
+
 var destinations = []Destination{
-	{"/", "Overview", "fa-gauge-max"}, {"/health", "Health & Alerts", "fa-wave-pulse"}, {"/interfaces", "Interfaces", "fa-ethernet"},
-	{"/clients", "Traffic & Clients", "fa-chart-network"}, {"/routing", "Routing", "fa-route"}, {"/firewall", "Firewall", "fa-block-brick-fire"},
-	{"/conntrack", "Conntrack & NAT", "fa-arrows-left-right"}, {"/vpn/wireguard", "WireGuard", "fa-lock-keyhole"}, {"/qos", "QoS", "fa-sliders"},
-	{"/topology", "Topology", "fa-diagram-project"}, {"/services", "Services", "fa-server"}, {"/system", "System", "fa-router"},
-	{"/dataplane", "Dataplane (ASK2)", "fa-microchip"}, {"/config", "Configuration", "fa-code-compare"}, {"/logs", "Logs & Events", "fa-list-timeline"},
-	{"/diagnostics", "Diagnostics", "fa-radar"}, {"/settings", "Settings", "fa-gear"},
+	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-ethernet"},
+	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
+	{"/conntrack", "Conntrack & NAT", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
+	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {"/system", "System", "icon-router"},
+	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
+	{"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
+	{"/settings", "Settings", "icon-settings"},
 }
 
 func matches(query string, values ...string) bool {
@@ -383,7 +448,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.Tabs = append(v.Tabs, Tab{tab.Title, link(page.Path, "tab", tab.ID), v.TabID == tab.ID})
 	}
 	if selectedTab == nil {
-		return v, ErrNotFound
+		if !shared.Live {
+			return v, ErrNotFound
+		}
+		selectedTab = &page.Sections[0]
+		v.TabID = selectedTab.ID
+		v.Tabs[0].Current = true
 	}
 	v.Columns = selectedTab.Columns
 	var filteredRules []string

@@ -1,13 +1,18 @@
 package live
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -25,6 +30,347 @@ import (
 	"github.com/mihakralj/vyview/internal/system"
 )
 
+func TestDiagnosticContextMinimizesAndOmitsUnavailableEvidence(t *testing.T) {
+	store := ring.NewStore(10)
+	p := NewProvider(store)
+	p.ConfigRoot = fstest.MapFS{"config/config.boot": {Data: []byte(`firewall {
+ ipv4 {
+  input {
+   filter {
+    default-action drop
+   }
+  }
+ }
+}
+system {
+ host-name private-sentinel
+}
+`)}}
+	now := time.Now()
+	sys := system.Snapshot{
+		Hostname: "private-sentinel", CPUModel: "private-sentinel",
+		CPUs:       []system.CPUStat{{Name: "cpu", Idle: 100}},
+		Memory:     &system.Memory{TotalBytes: 1024, AvailableBytes: 512},
+		Thermals:   []system.ThermalSensor{{Name: "private-sentinel", TempC: 0}},
+		Fans:       []system.FanSensor{{Name: "private-sentinel", RPM: 0}},
+		PowerRails: []system.PowerSensor{{Name: "private-sentinel", Watts: 0}},
+	}
+	ifaces := collect.InterfaceSnapshot{Interfaces: []collect.Interface{{
+		Name: "private-sentinel", Description: "private-sentinel", MAC: "02:00:00:00:00:01",
+		Addresses: []collect.Address{{CIDR: "192.0.2.9/24"}}, HasStats: true,
+		AdminUp: true, LinkUp: true, MTU: 1500,
+	}}}
+	store.Record(now, sys, ifaces)
+	sys.CPUs[0].Idle++
+	store.Record(now.Add(time.Second), sys, ifaces)
+	data, err := p.DiagnosticContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"private-sentinel", "192.0.2.9", "02:00:00:00:00:01"} {
+		if strings.Contains(string(raw), private) {
+			t.Errorf("context leaked %q", private)
+		}
+	}
+	if data.CPUPercent == nil || *data.CPUPercent != 0 || data.Thermals[0].Celsius != 0 ||
+		data.FanRPM[0] != 0 || data.PowerWatts[0] != 0 || data.Interfaces[0].Rates == nil ||
+		data.Interfaces[0].Counters == nil || data.Firewall.BaseHooks[0].DefaultAction != "drop" {
+		t.Fatalf("measured zero or firewall evidence lost: %s", raw)
+	}
+	store.Record(now.Add(2*time.Second), system.Snapshot{}, collect.InterfaceSnapshot{})
+	p.ConfigRoot = nil
+	data, err = p.DiagnosticContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.CPUPercent != nil || data.Memory != nil || len(data.Thermals) != 0 || len(data.FanRPM) != 0 ||
+		len(data.PowerWatts) != 0 || len(data.Interfaces) != 0 || data.Firewall != nil ||
+		data.ASK2Flows != nil || data.DPAAPorts != nil || data.CAAMDrivers != nil {
+		t.Fatalf("unavailable evidence retained: %+v", data)
+	}
+}
+
+func TestLiveHardwareSensors(t *testing.T) {
+	if os.Getenv("VYVIEW_HARDWARE_SMOKE") != "1" {
+		t.Skip("set VYVIEW_HARDWARE_SMOKE=1 on a test router")
+	}
+	store := ring.NewStore(10)
+	sampler := ring.NewHostSampler(store, time.Second)
+	sampler.SampleOnce()
+	time.Sleep(time.Second)
+	sampler.SampleOnce()
+	snap, ok := store.Latest()
+	if !ok || !snap.HasCPU || snap.System.Memory == nil || len(snap.Interfaces.Interfaces) == 0 {
+		t.Fatal("expected current CPU, memory, and interface readings")
+	}
+	t.Logf("architecture=%s uid=%d cpu=%t memory=%t thermals=%d fans=%d power_rails=%d interfaces=%d",
+		runtime.GOARCH, os.Geteuid(), snap.HasCPU, snap.System.Memory != nil,
+		len(snap.System.Thermals), len(snap.System.Fans), len(snap.System.PowerRails), len(snap.Interfaces.Interfaces))
+
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: (&probe.Server{}).Handler(), ReadHeaderTimeout: time.Second}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	p := NewProvider(store)
+	p.Probe = probe.NewClient(sock)
+	p.ConfigRoot = fstest.MapFS{}
+	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dp, dpOK := p.loadDataplaneCached(ctx)
+	if !dpOK {
+		t.Fatal("local read-only probe did not respond")
+	}
+	t.Logf("dataplane ask2=%t dpaa_ports=%d wgfp=%t caam=%t",
+		dp.ASK2 != nil, len(dp.Ports), dp.WGFP != nil, dp.CAAM != nil && dp.CAAM.Available)
+	handler, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/interfaces", "/system", "/search", "/dataplane"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil).WithContext(ctx))
+		want := http.StatusOK
+		if path == "/dataplane" && p.Meta(ctx).HiddenPaths[path] {
+			want = http.StatusNotFound
+		}
+		if rec.Code != want {
+			t.Fatalf("GET %s: got %d, want %d", path, rec.Code, want)
+		}
+		if path == "/system" {
+			for metric, available := range map[string]bool{
+				"sys:cpu": snap.HasCPU, "sys:power": len(snap.System.PowerRails) > 0, "sys:temp": len(snap.System.Thermals) > 0,
+			} {
+				if strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`) != available {
+					t.Errorf("rendered %s availability does not match the host source", metric)
+				}
+			}
+		}
+		t.Logf("GET %s status=%d", path, rec.Code)
+	}
+	// Remove readings only in the in-memory snapshot, never on the router.
+	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system", nil).WithContext(ctx))
+	for _, metric := range []string{"sys:cpu", "sys:power", "sys:temp"} {
+		if strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`) {
+			t.Errorf("lost %s reading remained visible", metric)
+		}
+	}
+}
+
+func TestLiveSSEClearsLostSensorReadings(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{PowerRails: []system.PowerSensor{{Name: "Input", Watts: 0}}}, collect.InterfaceSnapshot{})
+	hub := sse.NewHub()
+	p := NewProviderWithHub(store, hub)
+	p.ConfigRoot = fstest.MapFS{}
+	handler, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/events?path=/system", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	readPatch := func() (html, rail string) {
+		t.Helper()
+		isPatch := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "event: ") {
+				isPatch = line == "event: patch"
+			}
+			if isPatch && strings.HasPrefix(line, "data: ") {
+				var patch struct{ HTML, Rail string }
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &patch); err != nil {
+					t.Fatal(err)
+				}
+				return patch.HTML, patch.Rail
+			}
+		}
+		t.Fatalf("missing patch: %v", scanner.Err())
+		return "", ""
+	}
+	before, _ := readPatch()
+	if !strings.Contains(before, `data-metric="sys:power"`) {
+		t.Fatal("measured zero power was not streamed")
+	}
+	time.Sleep(2100 * time.Millisecond)
+	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{})
+	hub.Notify()
+	after, rail := readPatch()
+	if strings.Contains(after, `data-metric="sys:power"`) || strings.Contains(after, "Input") {
+		t.Fatal("unavailable power reading remained in the streamed view")
+	}
+	if !strings.Contains(rail, "Main navigation") || strings.Contains(rail, `href="/dataplane`) {
+		t.Fatal("stream did not update capability-filtered navigation")
+	}
+}
+
+func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
+	store := ring.NewStore(10)
+	p := NewProvider(store)
+	p.ConfigRoot = fstest.MapFS{}
+	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
+	handler, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, available := range []bool{true, false, true} {
+		sys := system.Snapshot{Hostname: "generic-vyos"}
+		if available {
+			sys.Memory = &system.Memory{TotalBytes: 1024, AvailableBytes: 1024}
+			sys.Thermals = []system.ThermalSensor{{Name: "Board sensor", TempC: 0}}
+			sys.PowerRails = []system.PowerSensor{{Name: "Input rail", Watts: 0}}
+		}
+		store.Record(time.Now().Add(time.Duration(i)*time.Second), sys, collect.InterfaceSnapshot{})
+		overview, err := p.Overview(context.Background(), "live", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Memory", "Temperature", "Power"} {
+			found := false
+			for _, kpi := range overview.KPIs {
+				if kpi.Name == name {
+					found = true
+				}
+			}
+			if found != available {
+				t.Errorf("sample %d: %s visibility = %v, want %v", i, name, found, available)
+			}
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("system: %d", rec.Code)
+		}
+		for _, metric := range []string{"sys:power", "sys:temp"} {
+			shown := strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`)
+			if shown != available {
+				t.Errorf("sample %d: chart %s visibility = %v, want %v", i, metric, shown, available)
+			}
+			if _, found := p.QuerySeries(context.Background(), metric, "live"); found != available {
+				t.Errorf("sample %d: live series %s availability = %v, want %v", i, metric, found, available)
+			}
+		}
+		for _, unsupported := range []string{`data-metric="sys:cpu"`, "USB Power Delivery", "No hwmon sensor"} {
+			if strings.Contains(rec.Body.String(), unsupported) {
+				t.Errorf("sample %d: unsupported reading %q displayed", i, unsupported)
+			}
+		}
+	}
+}
+
+func TestLiveDataplaneOnlyShowsAvailableSources(t *testing.T) {
+	for _, mode := range []string{"unsupported", "software", "hardware"} {
+		t.Run(mode, func(t *testing.T) {
+			store := ring.NewStore(10)
+			sys := system.Snapshot{Hostname: "generic-vyos"}
+			if mode == "software" {
+				sys.Conntrack = &system.ConntrackCount{Count: 0, Max: 100}
+			}
+			store.Record(time.Now(), sys, collect.InterfaceSnapshot{})
+			p := NewProvider(store)
+			p.ConfigRoot = fstest.MapFS{}
+			p.Probe = probe.NewClient(filepath.Join(t.TempDir(), "missing.sock"))
+			p.hasDPCache, p.dpCachedAt = true, time.Now()
+			if mode == "hardware" {
+				p.dpCache.ASK2 = &probe.ASK2Info{DriverVersion: "test", MaxFlows: 100}
+			}
+			page, err := p.Page(context.Background(), "/dataplane", "live", "")
+			if mode == "unsupported" {
+				if !errors.Is(err, demo.ErrNotFound) {
+					t.Fatalf("unsupported dataplane should not render, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, section := range page.Sections {
+					if len(section.Records) == 0 {
+						t.Errorf("empty capability tab %s exposed", section.ID)
+					}
+					if mode == "software" && section.ID != "offload" {
+						t.Errorf("hardware tab %s exposed on software-only router", section.ID)
+					}
+				}
+			}
+			handler, err := demo.HandlerWithProvider(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", "/search", nil))
+			shown := strings.Contains(rec.Body.String(), `href="/dataplane`)
+			if shown != (mode != "unsupported") {
+				t.Errorf("dataplane navigation visibility = %v", shown)
+			}
+		})
+	}
+}
+
+func TestLivePartialOpticsDoesNotInventMeasurementsOrThresholds(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{Interfaces: []collect.Interface{
+		{Name: "eth0", Kind: "Ethernet", SpeedMbps: 10000, State: "Up", LinkUp: true},
+	}})
+	p := NewProvider(store)
+	p.Probe = probe.NewClient(filepath.Join(t.TempDir(), "missing.sock"))
+	p.modCache = map[string]cachedModule{
+		"eth0": {info: probe.ParseEthtoolModule("eth0", "Module temperature : 0.0 degrees C\n"), ok: true, at: time.Now()},
+	}
+	page, err := p.Page(context.Background(), "/interfaces/eth0", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.InterfaceDetail.HasOptics {
+		t.Error("optical gauges must not use unreported warning/alarm thresholds")
+	}
+	var optics []demo.Record
+	for _, section := range page.Sections {
+		if section.ID == "optics" {
+			optics = section.Records
+		}
+		if section.ID == "counters" {
+			t.Error("counters displayed without a stats source")
+		}
+	}
+	if len(optics) != 1 || optics[0].ID != "dom-temp" || optics[0].Values[0] != "0.0 °C" {
+		t.Fatalf("expected only the measured zero-degree temperature, got %+v", optics)
+	}
+	if strings.Contains(page.InterfaceDetail.Mode, "SFP") {
+		t.Error("connector type inferred from link speed")
+	}
+}
+
 func TestLiveProviderHTTPViews(t *testing.T) {
 	store := ring.NewStore(60)
 	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
@@ -32,13 +378,13 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	crit := 95.0
 
 	sys0 := system.Snapshot{
-		Hostname:     "vyos-mono",
-		OSPrettyName: "VyOS 1.5-rolling",
-		Kernel:       "6.18.2-vyos",
-		CPUModel:     "Mono Gateway LS1046A",
+		Hostname:      "vyos-mono",
+		OSPrettyName:  "VyOS 1.5-rolling",
+		Kernel:        "6.18.2-vyos",
+		CPUModel:      "Mono Gateway LS1046A",
 		UptimeSeconds: &uptime,
-		Load:         &[3]float64{0.25, 0.20, 0.15},
-		Memory:       &system.Memory{TotalBytes: 8 << 30, AvailableBytes: 6 << 30},
+		Load:          &[3]float64{0.25, 0.20, 0.15},
+		Memory:        &system.Memory{TotalBytes: 8 << 30, AvailableBytes: 6 << 30},
 		CPUs: []system.CPUStat{
 			{Name: "cpu", User: 100, Idle: 900},
 			{Name: "cpu0", User: 50, Idle: 450},
@@ -47,7 +393,7 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 		Thermals:   []system.ThermalSensor{{Name: "tmp431 #1 · remote", TempC: 54.5, CritC: &crit}},
 		PowerRails: []system.PowerSensor{{Name: "USB Power Delivery", Watts: 10.8, Volts: 1.25, Amps: 0.033}},
 		Storage:    []system.BlockWear{{Device: "mmcblk0", Model: "BGND3R", LifeTimeRaw: "0x02 0x03", TypeAPct: "10–20%", TypeBPct: "20–30%", MaxPct: 30, PreEOL: "Normal"}},
-		Conntrack: &system.ConntrackCount{Count: 4200, Max: 262144},
+		Conntrack:  &system.ConntrackCount{Count: 4200, Max: 262144},
 	}
 	sys1 := sys0
 	sys1.CPUs = []system.CPUStat{
@@ -90,7 +436,12 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 
 	store.Record(t0, sys0, makeNet(1_000_000, 500_000, 0))
 	store.Record(t0.Add(time.Second), sys1, makeNet(13_500_000, 3_000_000, 2))
-	store.Record(t0.Add(2*time.Second), sys1, makeNet(26_000_000, 5_500_000, 2))
+	sys2 := sys1
+	sys2.CPUs = append([]system.CPUStat(nil), sys1.CPUs...)
+	for i := range sys2.CPUs {
+		sys2.CPUs[i].Idle += 100
+	}
+	store.Record(t0.Add(2*time.Second), sys2, makeNet(26_000_000, 5_500_000, 2))
 
 	handler, err := demo.HandlerWithProvider(NewProvider(store))
 	if err != nil {
@@ -98,9 +449,9 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	}
 
 	cases := []struct {
-		path        string
-		want        []string
-		forbid      []string
+		path   string
+		want   []string
+		forbid []string
 	}{
 		{
 			path:   "/",
@@ -114,7 +465,7 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 		},
 		{
 			path:   "/interfaces/eth3",
-			want:   []string{"eth3", "10G full · SFP&#43;", "rx_bytes"},
+			want:   []string{"eth3", "10G full", "rx_bytes"},
 			forbid: []string{"Fixture ·"},
 		},
 		{
@@ -131,11 +482,6 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 			path:   "/health",
 			want:   []string{"Interface faults · eth3", "2 rx err"},
 			forbid: []string{"phone peer"},
-		},
-		{
-			path:   "/conntrack",
-			want:   []string{"vyview-probe"},
-			forbid: []string{"Flow 41"},
 		},
 	}
 
@@ -164,11 +510,14 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 func TestLiveSSEPatchStream(t *testing.T) {
 	store := ring.NewStore(10)
 	hub := sse.NewHub()
-	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-sse"}, collect.InterfaceSnapshot{
+	start := time.Now()
+	net := collect.InterfaceSnapshot{
 		Interfaces: []collect.Interface{
-			{Index: 1, Name: "eth0", Kind: "Ethernet", Group: "Physical & L2", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, MTU: 1500, VRF: "default"},
+			{Index: 1, Name: "eth0", Kind: "Ethernet", Group: "Physical & L2", State: "Up", SL: "u/u", LinkUp: true, AdminUp: true, MTU: 1500, VRF: "default", HasStats: true},
 		},
-	})
+	}
+	store.Record(start, system.Snapshot{Hostname: "vyos-sse"}, net)
+	store.Record(start.Add(time.Second), system.Snapshot{Hostname: "vyos-sse"}, net)
 	handler, err := demo.HandlerWithProvider(NewProviderWithHub(store, hub))
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +671,6 @@ func TestLiveRoutingClientsServicesFirewallDataplane(t *testing.T) {
 		{"/clients?tab=neighbors", []string{"192.168.1.165", "Private MAC (LAA)", "eth0"}},
 		{"/topology", []string{"vyos-rt", "Default gateway (192.168.1.1)", "1 neighbors"}},
 		{"/services", []string{"NTP (chrony)", "216.239.35.8", "FRR routing suite"}},
-		{"/conntrack", []string{"vyview-probe"}},
 		{"/firewall", []string{"Rule 10", "target FT", "offload"}},
 		{"/firewall?tab=flowtables", []string{"Flowtable FT", "hardware", "eth3"}},
 		{"/dataplane", []string{"Flowtable FT", "hardware offload", "1,500"}},

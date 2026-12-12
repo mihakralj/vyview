@@ -106,6 +106,10 @@ func (p *Provider) Subscribe() (<-chan struct{}, func()) {
 }
 
 func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	snap, hasSnap := p.store.Latest()
+	if rangeID == "live" && !sensorMetricAvailable(metric, snap, hasSnap) {
+		return nil, false
+	}
 	if metric == "diag:rtt" && p.Diag != nil {
 		ts, gw, up, dns := p.Diag.QueryRTT()
 		return ring.ColumnarSeries{
@@ -126,10 +130,34 @@ func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, 
 	return p.store.QueryColumnar(metric, rangeID)
 }
 
+func sensorMetricAvailable(metric string, snap ring.Snapshot, hasSnap bool) bool {
+	switch metric {
+	case "sys:cpu":
+		return hasSnap && snap.HasCPU
+	case "sys:power":
+		return hasSnap && len(snap.System.PowerRails) > 0
+	case "sys:temp":
+		return hasSnap && len(snap.System.Thermals) > 0
+	}
+	if strings.HasPrefix(metric, "iface:") {
+		if metric == "iface:all" {
+			return hasSnap && snap.HasThroughput
+		}
+		return hasSnap && snap.Rates[strings.TrimPrefix(metric, "iface:")].HasRate
+	}
+	return true
+}
+
 func (p *Provider) LatestTick(_ context.Context) (any, bool) {
 	tick, ok := p.store.LatestTick()
 	if !ok {
 		return nil, false
+	}
+	snap, hasSnap := p.store.Latest()
+	for metric := range tick.Metrics {
+		if !sensorMetricAvailable(metric, snap, hasSnap) {
+			delete(tick.Metrics, metric)
+		}
 	}
 	if p.Diag != nil {
 		if vals, ok := p.Diag.LatestTickValues(); ok {
@@ -141,15 +169,25 @@ func (p *Provider) LatestTick(_ context.Context) (any, bool) {
 
 func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	host := "vyos"
-	if snap, ok := p.store.Latest(); ok && snap.System.Hostname != "" {
+	snap, hasSnap := p.store.Latest()
+	if hasSnap && snap.System.Hostname != "" {
 		host = snap.System.Hostname
 	}
+	dp := p.dataplanePage(ctx, snap, hasSnap)
+	hidden := map[string]bool{"/dataplane": len(dp.Sections) == 0}
+	_, conntrack := p.loadConntrackCached(ctx)
+	_, qos := p.loadQdiscsCached(ctx)
+	wg, wireguard := p.loadWGCached(ctx)
+	hidden["/conntrack"] = !conntrack
+	hidden["/qos"] = !qos
+	hidden["/vpn/wireguard"] = !wireguard || len(wg.Interfaces) == 0
 	return demo.ShellMeta{
-		Live:       true,
-		Hostname:   host,
-		Footer:     fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
-		User:       auth.UserFromContext(ctx),
-		LogoutCSRF: auth.CSRFFromContext(ctx),
+		Live:        true,
+		Hostname:    host,
+		Footer:      fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+		User:        auth.UserFromContext(ctx),
+		LogoutCSRF:  auth.CSRFFromContext(ctx),
+		HiddenPaths: hidden,
 	}
 }
 
@@ -223,7 +261,8 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 
 	// Build live aggregate throughput chart (sum across all physical interfaces) from persisted T2 / RAM ring store.
 	rawPts := p.store.InterfaceSeriesRange("all", rangeID, 12)
-	if len(rawPts) >= 2 {
+	o.HasThroughput = snap.HasThroughput
+	if o.HasThroughput && len(rawPts) >= 2 {
 		maxBps := 0.0
 		for _, pt := range rawPts {
 			maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
@@ -258,7 +297,7 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		if iface.KernelInternal || iface.Kind == "Loopback" {
 			continue
 		}
-		rxStr, txStr := "—", "—"
+		rxStr, txStr := "", ""
 		if r, ok := snap.Rates[iface.Name]; ok && r.HasRate && iface.LinkUp {
 			rxStr = formatRate(r.RxBps)
 			txStr = formatRate(r.TxBps)
@@ -340,13 +379,26 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/firewall":
 		return p.firewallPage(ctx), nil
 	case path == "/conntrack":
+		if _, ok := p.loadConntrackCached(ctx); !ok {
+			return demo.Page{}, demo.ErrNotFound
+		}
 		return p.conntrackPage(ctx), nil
 	case path == "/qos":
+		if _, ok := p.loadQdiscsCached(ctx); !ok {
+			return demo.Page{}, demo.ErrNotFound
+		}
 		return p.qosPage(ctx), nil
 	case path == "/vpn/wireguard":
+		if wg, ok := p.loadWGCached(ctx); !ok || len(wg.Interfaces) == 0 {
+			return demo.Page{}, demo.ErrNotFound
+		}
 		return p.wireguardPage(ctx), nil
 	case path == "/dataplane":
-		return p.dataplanePage(ctx, snap, hasSnap), nil
+		page := p.dataplanePage(ctx, snap, hasSnap)
+		if len(page.Sections) == 0 {
+			return demo.Page{}, demo.ErrNotFound
+		}
+		return page, nil
 	case path == "/diagnostics":
 		return p.diagnosticsPage(rangeID, snap, hasSnap), nil
 	case path == "/settings":
@@ -402,17 +454,12 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 			continue
 		}
 		if iface.Depth == 0 && iface.Kind == "Ethernet" {
-			conn := "RJ45"
-			if iface.SpeedMbps >= 10000 {
-				conn = "SFP+"
-			}
 			desc := iface.Description
 			if desc == "" && iface.AltName != "" {
 				desc = "altname " + iface.AltName
 			}
 			page.PhysicalPorts = append(page.PhysicalPorts, demo.PhysicalPort{
 				Name:        iface.Name,
-				Connector:   conn,
 				Speed:       formatSpeedShort(iface.SpeedMbps),
 				Status:      iface.State,
 				SL:          iface.SL,
@@ -575,7 +622,6 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 			{Name: "MTU", Value: fmt.Sprintf("%d", target.MTU), Detail: "VRF " + target.VRF, Status: "ok"},
 			{Name: "Errors", Value: fmt.Sprintf("%d", totalErr), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxErrors, target.Counters.TxErrors), Status: errStatus},
 			{Name: "Drops", Value: fmt.Sprintf("%d", totalDrop), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxDropped, target.Counters.TxDropped), Status: dropStatus},
-			{Name: "Carrier changes", Value: fmt.Sprintf("%d", target.CarrierChanges), Detail: "link state transitions", Status: "ok"},
 		},
 		Counters: []demo.InterfaceCounter{
 			{Name: "rx_bytes", Value: formatBytes(target.Counters.RxBytes), Delta: "since boot", Rate: rxVal},
@@ -587,6 +633,18 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 			{Name: "rx_dropped", Value: formatCount(target.Counters.RxDropped), Delta: fmt.Sprintf("+%d win", rates.RxDropWin), Rate: "—"},
 			{Name: "tx_dropped", Value: formatCount(target.Counters.TxDropped), Delta: fmt.Sprintf("+%d win", rates.TxDropWin), Rate: "—"},
 		},
+	}
+	if !rates.HasRate || !target.HasStats {
+		detail.Metrics = detail.Metrics[2:]
+	}
+	if !target.HasStats {
+		detail.Metrics = detail.Metrics[:1]
+		detail.Counters = nil
+	}
+	if target.HasCarrierChanges {
+		detail.Metrics = append(detail.Metrics, demo.KPI{
+			Name: "Carrier changes", Value: fmt.Sprintf("%d", target.CarrierChanges), Detail: "link state transitions", Status: "ok",
+		})
 	}
 
 	addrRecords := make([]demo.Record, 0, len(target.Addresses))
@@ -645,6 +703,9 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 			{ID: "addresses", Title: "Addresses", Columns: []string{"Address", "Scope"}, Records: addrRecords},
 		},
 	}
+	if !target.HasStats {
+		page.Sections = append(page.Sections[:1], page.Sections[2:]...)
+	}
 
 	// Enrich physical Ethernet/SFP+ interfaces with live transceiver / DOM data from vyview-probe.
 	if target.Kind == "Ethernet" && target.Depth == 0 {
@@ -664,20 +725,23 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 					Values: []string{mod.Transceiver, mod.Length},
 				})
 			}
-			if mod.HasDOM {
-				detail.HasOptics = true
-				detail.Optics = []demo.OpticalReading{
-					{Name: "TX power", Value: fmt.Sprintf("%.2f dBm", mod.TxPowerDBm), Unit: "dBm", Status: "OK", Reading: mod.TxPowerDBm, AlarmLow: -12, WarningLow: -8, WarningHigh: 0, AlarmHigh: 2, Optimum: -3},
-					{Name: "RX power", Value: fmt.Sprintf("%.2f dBm", mod.RxPowerDBm), Unit: "dBm", Status: "OK", Reading: mod.RxPowerDBm, AlarmLow: -15, WarningLow: -10, WarningHigh: 0, AlarmHigh: 2, Optimum: -5},
-					{Name: "Temperature", Value: fmt.Sprintf("%.1f °C", mod.TempC), Unit: "°C", Status: "OK", Reading: mod.TempC, AlarmLow: -10, WarningLow: -5, WarningHigh: 75, AlarmHigh: 85, Optimum: 40},
-					{Name: "Supply", Value: fmt.Sprintf("%.2f V", mod.VoltageV), Unit: "V", Status: "OK", Reading: mod.VoltageV, AlarmLow: 3.0, WarningLow: 3.13, WarningHigh: 3.47, AlarmHigh: 3.6, Optimum: 3.3},
-					{Name: "Laser bias", Value: fmt.Sprintf("%.1f mA", mod.BiasMA), Unit: "mA", Status: "OK", Reading: mod.BiasMA, AlarmLow: 1, WarningLow: 2, WarningHigh: 12, AlarmHigh: 15, Optimum: 7},
+			for _, reading := range []struct {
+				id, name, format string
+				value            *float64
+			}{
+				{"dom-rx", "RX optical power", "%.2f dBm", mod.RxPowerDBm},
+				{"dom-tx", "TX optical power", "%.2f dBm", mod.TxPowerDBm},
+				{"dom-temp", "Module temperature", "%.1f °C", mod.TempC},
+				{"dom-voltage", "Module supply", "%.2f V", mod.VoltageV},
+				{"dom-bias", "Laser bias", "%.1f mA", mod.BiasMA},
+			} {
+				if reading.value != nil {
+					modRecs = append(modRecs, demo.Record{
+						ID: reading.id, Name: reading.name, Status: "Measured",
+						Detail: "Transceiver DOM reading; alarm thresholds not collected.",
+						Values: []string{fmt.Sprintf(reading.format, *reading.value), "DOM"},
+					})
 				}
-				modRecs = append(modRecs,
-					demo.Record{ID: "dom-rx", Name: "RX optical power", Status: "OK", Detail: "SFP DOM receiver power.", Values: []string{fmt.Sprintf("%.2f dBm", mod.RxPowerDBm), "DOM"}},
-					demo.Record{ID: "dom-tx", Name: "TX optical power", Status: "OK", Detail: "SFP DOM transmitter power.", Values: []string{fmt.Sprintf("%.2f dBm", mod.TxPowerDBm), "DOM"}},
-					demo.Record{ID: "dom-temp", Name: "Module temperature", Status: "OK", Detail: "SFP DOM temperature.", Values: []string{fmt.Sprintf("%.1f °C", mod.TempC), "DOM"}},
-				)
 			}
 			if len(modRecs) > 0 {
 				page.Sections = append(page.Sections, demo.Section{
@@ -687,6 +751,9 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 		}
 	}
 
+	if !target.HasStats || !rates.HasRate {
+		return page, nil
+	}
 	if pts := p.store.InterfaceSeriesRange(target.Name, rangeID, 12); len(pts) >= 2 {
 		maxBps := 0.0
 		for _, pt := range pts {
@@ -776,9 +843,11 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 			cpuDetail = loadStr
 		}
 	}
-	resRecords = append(resRecords, demo.Record{
-		ID: "cpu", Name: "CPU", Status: cpuStatus, Detail: cpuDetail, Values: []string{cpuReading, cpuDetail},
-	})
+	if snap.HasCPU {
+		resRecords = append(resRecords, demo.Record{
+			ID: "cpu", Name: "CPU", Status: cpuStatus, Detail: cpuDetail, Values: []string{cpuReading, cpuDetail},
+		})
+	}
 
 	// Memory
 	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
@@ -836,8 +905,11 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 	// Power rails (e.g. INA234 USB-PD & board PSUs on Mono Gateway)
 	for i, rail := range snap.System.PowerRails {
 		det := "Board power rail (hwmon)"
-		if rail.Volts > 0 {
-			det = fmt.Sprintf("%.2f V · %.0f mA", rail.Volts, rail.Amps*1000)
+		if rail.HasVolts {
+			det += fmt.Sprintf(" · %.2f V", rail.Volts)
+		}
+		if rail.HasAmps {
+			det += fmt.Sprintf(" · %.0f mA", rail.Amps*1000)
 		}
 		resRecords = append(resRecords, demo.Record{
 			ID:     fmt.Sprintf("power-%d", i),
@@ -849,7 +921,7 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 	}
 
 	// Conntrack
-	if ct := snap.System.Conntrack; ct != nil {
+	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
 		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
 		st := "Healthy"
 		if pct >= 80 {
@@ -869,7 +941,7 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 	}
 
 	// Live CPU chart & per-core heatmap from persisted T2 / RAM ring.
-	if labels, total, cores := p.store.CPUSeriesRange(rangeID, 7); len(total) >= 2 {
+	if labels, total, cores := p.store.CPUSeriesRange(rangeID, 7); snap.HasCPU && len(total) >= 2 {
 		page.Series = map[string]*demo.Series{
 			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total, Metric: "sys:cpu", Mode: "line"},
 		}
@@ -893,10 +965,20 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 				},
 			}
 		}
-	} else {
+	} else if snap.HasCPU {
 		page.Series = map[string]*demo.Series{
 			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Metric: "sys:cpu", Mode: "line"},
 		}
+	}
+	if len(snap.System.PowerRails) > 0 {
+		page.ResourceCharts = append(page.ResourceCharts, demo.Series{
+			Title: "Power · " + snap.System.PowerRails[0].Name, Unit: "W", Metric: "sys:power", Mode: "line",
+		})
+	}
+	if len(snap.System.Thermals) > 0 {
+		page.ResourceCharts = append(page.ResourceCharts, demo.Series{
+			Title: "Peak thermal", Unit: "°C", Metric: "sys:temp", Mode: "line",
+		})
 	}
 
 	// Storage & OS info tab.
@@ -1142,12 +1224,6 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 			det += fmt.Sprintf(" · load %.2f", snap.System.Load[0])
 		}
 		kpis = append(kpis, demo.KPI{Name: "CPU", Value: fmt.Sprintf("%.0f%%", snap.CPUTotal), Detail: det, Status: st})
-	} else {
-		det := "Sampling…"
-		if snap.System.Load != nil {
-			det = fmt.Sprintf("load %.2f", snap.System.Load[0])
-		}
-		kpis = append(kpis, demo.KPI{Name: "CPU", Value: "—", Detail: det, Status: "unknown"})
 	}
 
 	// Memory
@@ -1162,8 +1238,6 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 			Name: "Memory", Value: formatGiB(used),
 			Detail: fmt.Sprintf("of %s · %.0f%%", formatGiB(m.TotalBytes), pct), Status: st,
 		})
-	} else {
-		kpis = append(kpis, demo.KPI{Name: "Memory", Value: "Unavailable", Detail: "No /proc/meminfo", Status: "unknown"})
 	}
 
 	// Temperature
@@ -1185,12 +1259,10 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 			st = "warning"
 		}
 		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: fmt.Sprintf("%.0f °C", hottest.TempC), Detail: det, Status: st})
-	} else {
-		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: "Unavailable", Detail: "No hwmon sensor", Status: "unknown"})
 	}
 
 	// Conntrack
-	if ct := snap.System.Conntrack; ct != nil {
+	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
 		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
 		st := "ok"
 		if pct >= 80 {
@@ -1200,8 +1272,6 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 			Name: "Conntrack", Value: formatCompact(ct.Count),
 			Detail: fmt.Sprintf("of %s · %.1f%%", formatCompact(ct.Max), pct), Status: st,
 		})
-	} else {
-		kpis = append(kpis, demo.KPI{Name: "Conntrack", Value: "Unavailable", Detail: "Not active", Status: "unknown"})
 	}
 
 	// Interfaces up/total
@@ -1215,10 +1285,12 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 			up++
 		}
 	}
-	kpis = append(kpis, demo.KPI{
-		Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
-		Detail: "links up", Status: "ok",
-	})
+	if total > 0 {
+		kpis = append(kpis, demo.KPI{
+			Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
+			Detail: "links up", Status: "ok",
+		})
+	}
 
 	// Power (if board exposes hwmon power rail such as INA234 USB-PD)
 	if len(snap.System.PowerRails) > 0 {
@@ -2627,8 +2699,8 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 	page := demo.Page{
 		Path:        "/dataplane",
 		Title:       "Dataplane & Offload",
-		Description: "Live hardware offload telemetry (NXP LS1046A ASK2, FMan MURAM, BMan buffer pools, CAAM-QI crypto, and nftables flowtables).",
-		Source:      "vyview-probe (ynl ask, ethtool -S, conntrack) & /config/config.boot",
+		Description: "Observed dataplane counters and configured flowtables. Hardware telemetry appears only when its source is available.",
+		Source:      "Available kernel / probe sources & VyOS configuration",
 		Sections: []demo.Section{
 			{ID: "offload", Title: "Acceleration & offload", Columns: []string{"Mode / Reading", "Detail"}},
 			{ID: "bman", Title: "FMan / BMan ports", Columns: []string{"BMan free", "Per-CPU pools", "Congestion", "FMan errors"}},
@@ -2853,14 +2925,14 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 			recs = append(recs, demo.Record{
 				ID:      "dp-" + ft.Name,
 				Name:    "Flowtable " + ft.Name,
-				Status:  "Active",
+				Status:  "Configured",
 				Detail:  "Kernel netfilter flowtable configured in VyOS firewall.",
 				Related: "/firewall",
 				Values:  []string{ft.Offload + " offload", det},
 			})
 		}
 	}
-	if hasSnap && snap.System.Conntrack != nil {
+	if hasSnap && snap.System.Conntrack != nil && snap.System.Conntrack.Max > 0 {
 		ct := snap.System.Conntrack
 		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
 		recs = append(recs, demo.Record{
@@ -2879,6 +2951,13 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 	if len(kpis) > 0 {
 		page.Summaries = map[string][]demo.KPI{"offload": kpis}
 	}
+	sections := page.Sections[:0]
+	for _, section := range page.Sections {
+		if len(section.Records) > 0 {
+			sections = append(sections, section)
+		}
+	}
+	page.Sections = sections
 	return page
 }
 
@@ -3154,9 +3233,6 @@ func formatLinkSummary(iface collect.Interface) string {
 		if iface.Duplex != "" {
 			sp += " " + iface.Duplex
 		}
-		if iface.SpeedMbps >= 10000 {
-			sp += " · SFP+"
-		}
 		return sp
 	}
 	if iface.Qdisc != "" {
@@ -3168,23 +3244,23 @@ func formatLinkSummary(iface collect.Interface) string {
 func interfaceIcon(kind string) string {
 	switch kind {
 	case "Ethernet":
-		return "fa-ethernet"
+		return "icon-ethernet"
 	case "VLAN":
-		return "fa-layer-group"
+		return "icon-vlan"
 	case "PPPoE":
-		return "fa-plug"
+		return "icon-plug"
 	case "Bridge":
-		return "fa-bridge"
+		return "icon-bridge"
 	case "Bond":
-		return "fa-link"
+		return "icon-link"
 	case "WireGuard":
-		return "fa-lock-keyhole"
+		return "icon-vpn"
 	case "IPsec":
-		return "fa-shield-halved"
+		return "icon-shield"
 	case "Loopback":
-		return "fa-arrows-rotate"
+		return "icon-refresh"
 	default:
-		return "fa-ethernet"
+		return "icon-ethernet"
 	}
 }
 

@@ -14,6 +14,7 @@ Preferences belonging strictly to vyview itself (never VyOS router configuration
   - **Units:** Rates in bits/s vs. bytes/s, traffic in SI vs. IEC, temperature in `°C` vs. `°F`
   - **Time Zone & 24-Hour Clock:** Drives unambiguous dated timestamps across Overview, Configuration, Logs & Events, and Diagnostics
   - **Defaults & Kiosk:** Default time range, live update cadence, hidden-tab stream suspension, kiosk rotation interval, and pinned views (JSON export/import)
+- **Checks (Read-Only Summary):** Scheduled and active checks configured in vyview's runtime configuration, never editable in the GUI. For each check: what it tests, target, schedule, last run, next run, and last result. Covers reachability probe targets, speedtest, public-IP echo, DNSSEC, external exposure scan with its expected-ports allowlist, and RBL lookups, plus plan speed and verdict thresholds in plain words. Checks that send traffic off the router state their destination and are disabled unless configured.
 - **Operational Visibility (Read-Only Summary):**
   - **Warning Thresholds** displayed in plain words (configured outside the GUI)
   - **Data Retention:** Active `vyview.ring` profile, tier spans, fill `%`, storage path (`eMMC` vs. USB), and Superblock A/B status

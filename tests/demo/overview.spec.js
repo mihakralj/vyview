@@ -25,8 +25,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.locator('#chart-description')).toHaveText(/Peak receive 630/)
     await expect(page.locator('.chart-rx')).toHaveAttribute('d', selectedPath)
     if (viewport.width < 640) {
-      await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'Links' }).click()
-      await expect(page).toHaveURL(/#links$/)
+      await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'Internet' }).click()
+      await expect(page).toHaveURL(/\/diagnostics/)
     }
   })
 }
@@ -45,12 +45,13 @@ test('fixture scenarios and chart samples are explicit', async ({ page }) => {
   expect(results.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 })
 
-test('keyboard skip link and in-page navigation work', async ({ page }) => {
+test('keyboard skip link and mobile navigation work', async ({ page }) => {
   await page.goto('/')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/#main$/)
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Links' }).click()
-  await expect(page).toHaveURL(/#links$/)
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'Internet' }).click()
+  await expect(page).toHaveURL(/\/diagnostics/)
 })

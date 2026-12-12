@@ -24,6 +24,7 @@
   {{if .Live}}<link rel="stylesheet" href="/assets/uplot.css?v={{.AssetVer}}">
   <script src="/assets/vy-chart.js?v={{.AssetVer}}" defer></script>{{end}}
   <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
+  {{if eq .Heading "AI Diagnostics"}}<script src="/assets/ai.js?v={{.AssetVer}}" defer></script>{{end}}
 </head>
 <body{{if .Live}} data-live="true"{{end}}>
 {{template "icons-sprite"}}
@@ -32,35 +33,30 @@
   <aside class="rail" aria-label="Application">
     <div class="rail-header">
       <a class="brand" href="{{.Home}}" title="vyview · view-only dashboard">
-        <span class="brand-mark" aria-hidden="true"><svg class="brand-icon"><use href="#fa-router"></use></svg></span>
+        <span class="brand-mark" aria-hidden="true"><svg class="brand-icon"><use href="#icon-router"></use></svg></span>
         <span class="brand-text"><strong>vyview</strong><small>view-only dashboard</small></span>
       </a>
       <button type="button" class="rail-toggle" data-rail-toggle aria-expanded="true" aria-label="Toggle sidebar" title="Toggle sidebar ([)">
-        <svg class="rail-icon icon-collapse" aria-hidden="true"><use href="#fa-angles-left"></use></svg>
-        <svg class="rail-icon icon-expand" aria-hidden="true"><use href="#fa-angles-right"></use></svg>
+        <svg class="rail-icon icon-collapse" aria-hidden="true"><use href="#icon-sidebar-collapse"></use></svg>
+        <svg class="rail-icon icon-expand" aria-hidden="true"><use href="#icon-sidebar-expand"></use></svg>
       </button>
     </div>
     <nav aria-label="Main navigation">
-      {{range .Nav}}<a href="{{.Href}}" title="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}>
+      {{range .Rail}}{{if .Footer}}<span class="nav-divider" aria-hidden="true"></span>{{end}}
+      <a href="{{.Href}}" title="{{.Title}}" {{if .Primary}}class="nav-active" aria-current="page"{{else if .Current}}class="nav-section-active"{{end}}>
         <span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#{{.Icon}}"></use></svg></span>
         <span class="nav-label">{{.Title}}</span>
-      </a>{{end}}
-      {{if eq .Heading "Overview"}}<span class="nav-heading">ON THIS PAGE</span><a href="#links" title="Links">
-        <span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#fa-link"></use></svg></span>
-        <span class="nav-label">Links</span>
-      </a>{{end}}
+      </a>
+      {{if and .Open .Items}}<div class="nav-sub">{{range .Items}}<a href="{{.Href}}" title="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}><span class="nav-label">{{.Title}}</span></a>{{end}}</div>{{end}}{{end}}
     </nav>
   </aside>
 {{end}}
 {{define "topbar"}}<header class="topbar">
   <div class="breadcrumb"><span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong></div>
-  <div class="top-actions"><a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a><span class="demo-badge{{if .Live}} live-badge{{end}} font-semibold" {{if .Live}}data-live-badge{{end}}><span aria-hidden="true">●</span> {{if .Live}}Live{{else}}Demo data{{end}}</span>{{if .User}}<span class="user-pill mono">{{.User}}</span>{{if .LogoutCSRF}}<form method="post" action="/logout" class="logout-form"><input type="hidden" name="csrf" value="{{.LogoutCSRF}}"><button type="submit" class="logout-btn">Sign out</button></form>{{end}}{{end}}</div>
+  <div class="top-actions"><a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a><span class="demo-badge{{if .Live}} live-badge{{end}} font-semibold" {{if .Live}}data-live-badge{{end}}>{{template "status-icon" "info"}} {{if .Live}}Live{{else}}Demo data{{end}}</span>{{if .User}}<span class="user-pill mono">{{.User}}</span>{{if .LogoutCSRF}}<form method="post" action="/logout" class="logout-form"><input type="hidden" name="csrf" value="{{.LogoutCSRF}}"><button type="submit" class="logout-btn">Sign out</button></form>{{end}}{{end}}</div>
 </header>{{end}}
 {{define "mobile"}}<nav class="mobile-nav" aria-label="Page navigation">
-  {{range .Mobile}}{{if eq .Title "Overview"}}<a href="{{if eq $.Heading "Overview"}}#main{{else}}{{.Href}}{{end}}" {{if .Current}}aria-current="page"{{end}}>Overview</a>
-  {{else if eq .Title "Interfaces"}}<a href="{{if eq $.Heading "Overview"}}#links{{else}}{{.Href}}{{end}}" {{if .Current}}aria-current="page"{{end}}>Links</a>
-  {{else if eq .Title "Traffic & Clients"}}<a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>Clients</a>
-  {{else if eq .Title "Health & Alerts"}}<a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>Alerts</a>{{end}}{{end}}
+  {{range .Mobile}}{{if ne .Title "More"}}<a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>{{.Title}}</a>{{end}}{{end}}
   <a href="{{.SearchURL}}">More</a>
 </nav>{{end}}
 {{define "state-inputs"}}
@@ -68,3 +64,4 @@
   <input type="hidden" name="scenario" value="{{.Scenario}}">
   {{if .Theme}}<input type="hidden" name="scoutTheme" value="{{.Theme}}">{{end}}
 {{end}}
+{{define "status-icon"}}<svg class="status-icon" aria-hidden="true" focusable="false"><use href="#icon-status-{{if or (eq . `ok`) (eq . `Up`)}}ok{{else if eq . `warning`}}warning{{else if or (eq . `critical`) (eq . `Down`)}}critical{{else if eq . `info`}}info{{else}}unknown{{end}}"></use></svg>{{end}}

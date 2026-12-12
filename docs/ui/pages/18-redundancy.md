@@ -1,19 +1,20 @@
 # Redundancy
 
-> **Primary Question:** *"If a router, WAN link, or ring cable fails, what takes over and will active sessions survive?"* · **Route:** `/redundancy`
+> **Primary Question:** *"If a router, WAN link, or ring cable fails, what takes over and will active sessions survive?"* · **Navigation:** `high-availability` where configured and supported · **Route:** `/redundancy`
 
 ---
 
 ## Capability-Detected Tree Structure
 
-Dedicated top-level failover hub using the same auto-collapse rules as [Dataplane / Acceleration](10-dataplane.md): only configured/detected mechanisms appear; if only one exists, navigate straight to it without an intermediate tree; if none exist, hide the section.
+Read-only detail view for the `high-availability` configuration root. Only configured/detected mechanisms with valid sources appear; if only one exists, navigate straight to it without an intermediate tree. The route remains `/redundancy`; this does not create a separate navigation root.
 
-```text
-Redundancy
-├── Router (VRRP)                 ← master/backup state, VRID, priority, preempt, failover timeline
-├── State sync (conntrack-sync)   ← session sync health, peer reachability, dropped/failed syncs
-├── WAN failover                  ← primary/backup WAN links, probe targets, active path, failover history
-└── Rings (MRP / IEC 62439-2)     ← ring status (open/closed), MRM/MRC role, ring ports, blocked link, ring events
+```mermaid
+flowchart TD
+    HA["high-availability"]
+    HA --> V["VRRP: role, peer, transitions"]
+    HA --> CS["conntrack-sync: peer and session sync"]
+    HA --> WF["WAN failover: active path and history"]
+    HA --> MRP["MRP: role, ring state, ports"]
 ```
 
 ---

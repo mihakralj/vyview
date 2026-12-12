@@ -261,14 +261,14 @@ func interfaceRecords() []Record {
 	}
 
 	typeIcons := map[string]string{
-		"Ethernet":  "fa-ethernet",
-		"VLAN":      "fa-layer-group",
-		"PPPoE":     "fa-plug",
-		"Bridge":    "fa-bridge",
-		"Bond":      "fa-link",
-		"WireGuard": "fa-lock-keyhole",
-		"IPsec":     "fa-shield-halved",
-		"Loopback":  "fa-arrows-rotate",
+		"Ethernet":  "icon-ethernet",
+		"VLAN":      "icon-vlan",
+		"PPPoE":     "icon-plug",
+		"Bridge":    "icon-bridge",
+		"Bond":      "icon-link",
+		"WireGuard": "icon-vpn",
+		"IPsec":     "icon-shield",
+		"Loopback":  "icon-refresh",
 	}
 
 	records := make([]Record, 0, len(entries))
@@ -294,7 +294,7 @@ func interfaceRecords() []Record {
 		r.Category = e.kind
 		r.Icon = typeIcons[e.kind]
 		if r.Icon == "" {
-			r.Icon = "fa-ethernet"
+			r.Icon = "icon-ethernet"
 		}
 		r.Color = i%16 + 1
 		r.Errors = e.errors

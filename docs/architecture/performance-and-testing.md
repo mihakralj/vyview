@@ -65,9 +65,27 @@ Every pull request and release candidate passes automated gates across parsers, 
 | **Live chart motion** | With a controlled 60 Hz frame clock and buffered `200 ms` samples, trace the time axis on Overview and in kiosk mode. It must advance by elapsed frame time between arrivals, including when a sample arrives late within the buffer; no `200 ms` snap on receipt. Repeat with reduced motion: new measurements appear without between-sample motion. Pause freezes the trace in both modes. | Chart or streaming changes |
 | **Accessibility** | `axe-core`, keyboard-only navigation journeys, focus traps and focus return in drawers, contrast checks, and automated checks that touch-layout primary mobile navigation items, drawer-close controls, and icon-only actions have at least `44 × 44 CSS px` hit areas; **`0` serious or critical violations**. Run a manual screen-reader journey on each release candidate and on PRs changing shared navigation, status/alert patterns, charts, or drawers: hear the health summary, open its detail, access the chart's text/table alternative, close the drawer, and confirm focus returns to its opener and live updates do not repeatedly interrupt reading. | Automated checks: every PR; manual journey: release candidates and relevant PRs |
 | **Read-only enforcement** | Route-table test verifying `GET`/`HEAD` on data plane (accounting explicitly for `/login` and `/logout` POST exceptions); static check forbidding `os/exec` outside `internal/exec`; netlink message-type allowlist test. | Every PR |
-| **Security & licensing** | CSP header checks, static Datastar `data-*` lint, secret-redaction tests covering all 19 secret classes, `govulncheck`, `npm audit`, and Font Awesome Pro leak guard on public builds. | Every PR |
+| **Security & licensing** | CSP header checks, static Datastar `data-*` lint, secret-redaction tests covering all 19 secret classes, `govulncheck`, `npm audit`, Carbon/Plex license retention, and private comparison-artwork exclusion from public builds. | Every PR |
+| **Capability-driven UI** | Software-only and hardware-enabled fixtures; sensors present, absent, failing, and restored; valid zero readings; partial DOM fields; no guessed optical thresholds or connector types; removal from charts, streamed views, navigation, and search. | Every UI/collector change |
+| **Color accessibility** | Dark/light semantic text `≥ 4.5:1` and categorical lines `≥ 3:1` against their surfaces, also under full-protanopia simulation; redundant status symbols/text and matching legend line patterns. Simulation supplements, not replaces, keyboard/AT and user testing. | Every theme/chart change |
 | **MCP write-safety** | Automated suite verifying `100%` of MCP writes route through `commit-confirm`, `100%` appear in audit logs, and no arbitrary shell/command arguments are accepted. | Every PR (once MCP lands) |
 | **Hardware-agnostic parity** | Full Playwright journey suite passes on both stock `x86_64` (no offload) and `LS1046A` (with ASK2). | Release gate |
 | **Load & OT soak** | `50k` conntrack flows, `200` clients, `4` concurrent browsers within `2×` budgets; `72 h` reconnect-storm soak (`RSS` slope `< 1 MB/day`, no leaked goroutines/streams); MRP ring soak capturing `100%` of ring transitions in `< 2 s`. | Pre-release |
 | **Performance & payload** | Go benchmarks for renderer, rollup, and search (`≤ 10%` regression); initial Brotli payload `< 150 KB`; palette search `< 50 ms` p95. | Every PR |
 | **Upgrade & recovery** | Power-cut torn-slot recovery tests on `vyview.ring`; `.vN.ring` upgrade + read-only prior mount test; VyOS image upgrade persistence verification. | Pre-release |
+
+### Isolated Hardware Smoke Test
+
+Build the live-package test binary for the target architecture (`arm64` or `amd64`):
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/vyview-live.test ./internal/live
+```
+
+Copy it into a private temporary directory on an authorized test router, verify its checksum, then run:
+
+```bash
+sudo -A env VYVIEW_HARDWARE_SMOKE=1 /tmp/vyview-live.test -test.run=^TestLiveHardwareSensors$ -test.v -test.timeout=60s
+```
+
+Adjust the executable path to the copied file. This opt-in test collects actual host data, uses an isolated Unix-socket read-only probe and production HTTP handlers, checks sensor-driven chart visibility, and simulates lost readings only in memory. It does not configure VyOS, install/restart services, create a persistent datastore, or run outbound diagnostics. Remove the copied binary afterward. This is a hardware smoke test, not the full browser or soak release gate.

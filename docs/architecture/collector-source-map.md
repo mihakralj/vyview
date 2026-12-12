@@ -49,7 +49,7 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 4. Files under `/proc`, `/sys`, `/run` are read with `pread` into reused buffers. No re-open per tick where the kernel permits keeping the fd.
 5. Collectors do not signal or otherwise command a daemon to produce state. Use passive event, socket, file, and kernel sources; if none is available, report the source as unavailable.
 6. If a direct source needs a private or version-unstable protocol (lldpd, journal, chrony, PowerDNS), keep the allowlisted `argv` exec and mark it "no stable direct source" in the allowlist.
-7. Every row is re-verified per VyOS release; a failing direct source falls back to the allowlisted exec only if one is listed, otherwise the panel shows "unavailable".
+7. Every row is re-verified per VyOS release; a failing direct source falls back to the allowlisted exec only if one is listed. Otherwise mark that source unavailable internally and hide its sensor readings and unsupported UI sections under the [shared availability contract](../ui/pages/README.md#common-page-states--error-rules). Never substitute zero or a reference platform's readings.
 
 ## Open Items
 

@@ -56,6 +56,7 @@ Plane B (Kernel / CPU)
 - **Concurrency & timeouts:** Single-flight execution per source (never overlapping ticks), at most 4 concurrent external execs globally, strict per-source timeouts (`100 ms` netlink/`/proc`, `2 s` `vtysh`, `5 s` op-mode).
 - **Load smoothing & circuit breaking:** Phase-staggered scheduling (`±10%` jitter plus prime/offset start delays) prevents `5 s`, `10 s`, `30 s`, and `60 s` collectors from colliding on the same second. Repeated failures back off exponentially up to `5 min` with circuit-breaker retry limits.
 - **Snapshot isolation:** Parsers are JSON-first with release-specific text fallbacks tested against golden captures. Normalized, redacted state is published via copy-on-write snapshots feeding the ring store, event detector, search index, and SSE hub.
+- **Capability and reading validity:** Represent absent readings explicitly (optional values or presence flags), independently for each sensor field. Do not equate zero with missing, infer support from a CPU model, or retain last-good sensor values as current after source failure. Hide affected UI fields/charts and unsupported sections/navigation on the next source refresh; retain independently valid software and hardware readings. Counter-rate sources require a fresh baseline after a collection gap.
 
 ### 3.1 Go Collector Libraries (Compiled Into `vyview`)
 
@@ -140,7 +141,7 @@ All frontend assets are built at CI time, content-hashed (`/a/<hash>.<ext>`), pr
 | **Heavy visuals** *(lazy)* | **Apache ECharts** (custom modular build: Sankey + Heatmap + Graph) | Lazy-loaded only on Traffic & Clients (Sankey), complex Topology graphs, and large heatmaps. *(Cytoscape.js/D3 were evaluated and declined to avoid shipping a second graph library.)* | `118.0 KB` *(lazy)* |
 | **Client helpers** | Vanilla **`app.js`** | `<vy-chart>`, `<vy-palette>` (`Ctrl/Cmd-K`), `<vy-range>`, keyboard shortcut sequencer, `1 s` local stale-age ticker. | `7.0 KB` |
 | **CSS & tokens** | **UnoCSS** (`presetWind3`, CI-only CLI) + `tokens.css` | Dark-first color-blind-safe palette, light theme, and 3 densities switched purely via CSS variables. | `6.0 KB` |
-| **Icons** | Subsetted SVG `<symbol>` sprite (`~64` symbols) | Source of record: the project's **Font Awesome Pro Kit** (`15d71a7c7d`), subsetted at build time. Private builds (`-tags fapro`): **Font Awesome Pro 7.3.1 Sharp Light**. Public/upstream builds (default): **Font Awesome Free 7.x** with identical symbol IDs. Zero runtime FA JS/webfonts; the hosted Kit is never loaded on the router. | `13.8 KB` Pro / `11.8 KB` Free |
+| **Icons** | Subsetted IBM Carbon SVG `<symbol>` sprite | Pinned `@carbon/icons`, stable semantic `icon-*` IDs, upstream Apache 2.0 license retained. Same artwork in every build; no hosted kit, token, runtime icon JS, or icon webfonts. See [Design System](../ui/design-system.md#4-iconography). | Measure generated subset per build |
 | **Typography** | Self-hosted WOFF2 Latin subsets (**IBM Plex Sans** + **IBM Plex Mono**) | Local WOFF2 fonts with `tabular-nums`. Optional `-tags systemfonts` drops initial payload from `~139.8 KB` to `~69.8 KB` (budget `< 150 KB`). | `46.0 KB` + `24.0 KB` *(opt.)* |
 | **PWA shell** | Manifest + minimal `sw.js` | Caches immutable hashed assets only (never live data/SSE); network-first HTML with offline fallback. | `3.0 KB` + `1.6 KB` *(lazy)* |
 
@@ -178,7 +179,7 @@ Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench 
 | --- | --- |
 | `/usr/local/bin/vyview` (`vyview.service` + `vyview-probe.service`; installer path) | Go compiler, `govulncheck`, fuzzers |
 | `/usr/lib/live/mount/persistence/vyview/vyview.ring` (`--data-path`) | Node.js, npm, UnoCSS CLI, ECharts modular bundler |
-| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Font Awesome icon subsetter & Pro leak-guard CI check |
+| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Carbon SVG subsetter & asset-license checks |
 | Existing VyOS/Linux interfaces (netlink, `/proc`, `/sys`, FRR, Kea, VICI, Podman, `journalctl`) | Playwright + `axe-core`, `.deb` packager, CycloneDX SBOM |
 
 *Explicitly never on the router:* Node.js, SQLite, PostgreSQL, InfluxDB, ClickHouse, Grafana, custom Python web servers, `/bin/sh` execution, CDN links, or external font services.

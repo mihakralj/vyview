@@ -6,14 +6,17 @@
 
 ## Route Map
 
+This is the current HTTP route contract, not the target navigation taxonomy. The `WAN`, `Hosts`, and `Log` lenses may map to the existing `/internet`, `/clients`, `/logs`, and `/events` routes; the VyOS-native navigation proposal does not add server endpoints or change these paths by itself.
+
 ### Data-Plane Routes (`GET` / `HEAD` Only)
 
 | Route | View / Endpoint |
 | --- | --- |
 | `/` | Overview (and `?kiosk=1`) |
+| `/internet`, `/internet/{subview}` *(target)* | WAN lens: `reachability`, `usage`, `outages`, `ip`, `speedtests`, `link`; the prototype lands on `/diagnostics` |
 | `/health` | Health & Alerts + Read-Only Security Check (`?tab=security`) |
 | `/interfaces`, `/interfaces/{name}` | Interfaces 3-layer list & per-interface detail (`?tab=overview\|counters\|optics\|addresses\|queues\|config`) |
-| `/clients`, `/clients/{id}`, `/conntrack` | Traffic & Clients, client/OT asset detail, virtualized Conntrack & NAT table |
+| `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)*, `/conntrack` | Clients (All Devices, `new`, `top`, `usage`), client/OT asset detail, virtualized Conntrack & NAT table |
 | `/routing`, `/routing/{subview}` | Routing summary, per-VRF RIB/FIB (`?vrf=`), static, BGP, OSPF, BFD, PBR |
 | `/firewall`, `/firewall/{subview}`, `/nat` | Zone policy matrix & rule table (`?zone=`), Firewall Security Check, groups, NAT/NAT66, flowtables |
 | `/vpn`, `/vpn/{subview}` | WireGuard, IPsec, OpenVPN, optional Tailscale/ZeroTier |
@@ -26,6 +29,7 @@
 | `/config`, `/config/history` | Redacted config tree, `set` block, JSON, two-revision diff, commit history |
 | `/logs`, `/events` | Severity histogram, journal tail, curated 30 d event timeline |
 | `/diagnostics` | Step-by-step WAN connectivity chain & scheduled probe trends |
+| `/ai-diagnostics`, `/api/ai/context` | Advisory AI review page and minimized on-demand context |
 | `/settings` | Local UI preferences, units, timezone, retention & MCP read-only status |
 | `/search`, `/export/{widget}` | Global command palette index & CSV/JSON/PNG widget export |
 | `/events?path={page}`, `/a/{hash}.{ext}` | Per-page SSE stream & immutable pre-compressed embedded assets |
@@ -33,6 +37,7 @@
 
 ### Explicit Non-Data-Plane Exceptions
 - **`/login`, `/logout`** (`GET` / `POST`): Authentication session endpoints protected by CSRF tokens.
+- **`/api/ai/models`, `/api/ai/review`** (`POST`): Authenticated, same-origin JSON AI model discovery and advisory completion. Transient keys/prompts stay out of query strings; no router mutations or command execution. See [AI Diagnostics](../ui/pages/19-ai-diagnostics.md).
 - **Opt-in MCP endpoint (target only; not implemented):** Proposed authenticated interface for AI assistant read queries, gated diagnostics, and audit-logged `set → commit-confirm → save` writes (see [Security & MCP Model](../architecture/security-and-mcp.md#5-opt-in-mcp-interface--write-safety-model)).
 
 ---
@@ -40,7 +45,7 @@
 ## Data-Source Catalogue & Implementation Sketches
 
 - **Data-source catalogue:** Canonical live mechanisms, privileges, and cadences are maintained in [System Architecture §3](../architecture/system-architecture.md#3-stage-1--data-gathering-pipeline) and [Performance & Testing §2](../architecture/performance-and-testing.md#2-per-collector-cpu-budget-breakdown-planning-estimates); original Appendix A tables are in [brief-extracted.txt](brief-extracted.txt) (pp. 68–69).
-- **Datastar, UnoCSS & Icon sketches:** Original Appendices B–D (pp. 70–73) are preserved in [brief-extracted.txt](brief-extracted.txt); active icon rules use Font Awesome Pro 7.3.1 Sharp Light (`-tags fapro`) with Free 7.x fallback (see [Design System §4](../ui/design-system.md#4-iconography)).
+- **Datastar, UnoCSS & Icon sketches:** Original Appendices B–D (pp. 70–73) are preserved in [brief-extracted.txt](brief-extracted.txt); the active router uses IBM Carbon SVGs (see [Design System §4](../ui/design-system.md#4-iconography)).
 
 ---
 
@@ -67,5 +72,5 @@
 
 - **Datastar:** https://data-star.dev/docs · https://github.com/starfederation/datastar
 - **VyOS Docs:** https://docs.vyos.io/en/rolling/automation/vyos-api.html · https://docs.vyos.io/en/rolling/configuration/service/https.html
-- **UI Libraries:** https://unocss.dev · https://fontawesome.com · https://github.com/leeoniya/uPlot · https://echarts.apache.org
+- **UI Libraries:** https://unocss.dev · https://carbondesignsystem.com · https://github.com/leeoniya/uPlot · https://echarts.apache.org
 - **Standards:** WCAG 2.2 (https://www.w3.org/TR/WCAG22/) · RFC 5737 & RFC 3849 (documentation IP ranges) · IEC 62439-2 (MRP)

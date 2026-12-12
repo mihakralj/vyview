@@ -45,6 +45,7 @@ type Overview struct {
 	Talkers                       []Talker
 	Events                        []Event
 	Points                        []Point
+	HasThroughput                 bool
 	Ranges                        []RangeOption
 	RXPath, TXPath                string
 	PeakRX, PeakTX                int

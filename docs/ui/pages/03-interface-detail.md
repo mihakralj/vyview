@@ -16,9 +16,9 @@ Purpose-built per-interface tabs with **no generic "Records" scaffolding**. Clic
 - **Counters Tab:**
   - Complete counter table (never fewer counters than Overview), **explicitly splitting drops by source**: `netdev` vs. `ethtool`/DPAA1 FMan MAC & RX FIFO overflow vs. `/proc/net/softnet_stat` vs. BMan depletion
   - Trend sparkline column, period-labelled delta header (`Delta (1 h)`), and clickable rows matching Overview
-- **Optics Tab *(shown only on SFP/SFP+ ports)*:**
+- **Optics Tab *(shown only when transceiver data is actually reported)*:**
   - Module identity (vendor, part number, serial, transceiver type such as `10GBASE-LR/SR`, wavelength, DOM support)
-  - Visual gauges with **both warning and alarm limits**, plus historical **RX/TX power and temperature trends** to detect degrading optics or dirty fiber early
+  - Visual gauges with **both warning and alarm limits only when the module reports those limits**, plus available historical **RX/TX power and temperature trends**. Without reported thresholds, show the measured value neutrally, not a fabricated healthy/alarm gauge. Gate each DOM field independently.
   - Omit unnecessary filter/sort toolbars on compact 5-row telemetry tables
 - **Addresses Tab:**
   - Strictly separates the interface's own IPv4/IPv6 addresses (including **IPv6 link-local**, **prefix delegation**, and **DHCP lease details**: server, total lease, remaining expiry) from **Gateway / Neighbor reachability** (never list the gateway as the interface's own address; reserve `"Reachable"` for neighbors/gateways; omit Copy buttons on static labels like `"DHCP"`)
@@ -43,5 +43,6 @@ Purpose-built per-interface tabs with **no generic "Records" scaffolding**. Clic
 
 ## UX & Consistency Constraints
 
-- Hide the **Optics** tab on copper RJ45 and virtual interfaces.
+- Hide the **Optics** tab when no transceiver identity or measurements are available. Never infer RJ45/SFP/SFP+ or module type from link speed.
+- Hide counters/rates when their source is unavailable; a restored rate needs a fresh baseline. Hide individual failed DOM readings even when other module fields still work. Keep measured zero values.
 - Original field table: [brief-extracted.txt](../../reference/brief-extracted.txt) (p. 16).

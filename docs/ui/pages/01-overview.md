@@ -1,35 +1,149 @@
 # Overview
 
-> **Primary Question:** *"Is everything OK, and what changed?"* · **Route:** `/` (kiosk: `/?kiosk=1`)
+> **Primary Questions:** *"Is the router healthy?"*, *"Is the WAN up?"*, and *"Which hosts or subsystem need attention?"* · **Route:** `/` (kiosk: `/?kiosk=1`)
+
+---
+
+## Design Rules
+
+Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It provides a verdict and compact summaries, then links into the WAN and Hosts lenses and configured VyOS roots.
+
+1. **Keep the CLI context visible.** Show a copyable, non-executing prompt/header with hostname, VyOS and kernel versions, uptime, HA role when available, config-save state, and last refresh.
+2. **Verdict is deterministic and explains itself.** Show `Healthy`, `Degraded`, or `Down`; any non-healthy state includes evidence, affected objects, and when it began.
+3. **Separate failure from configuration drift.** Unsaved configuration is a visible state warning, not by itself a health-verdict failure. A reliable, imminent `commit-confirm` rollback may affect the verdict because it threatens the running state.
+4. **Gate every root and value.** Summaries appear only for configured or explicitly supported runtime roots and valid sources. Never display unavailable hardware, a fabricated zero, or a stale last-good value as current.
+5. **Use CLI vocabulary in the interfaces block.** Keep CLI order, column names, and status codes when verified for the installed image. GUI-only values follow a divider and state their source.
+6. **Prioritize symptoms and imminent capacity risks.** Reachability failure, DNS failure, HA split, and a required service failure can affect the verdict. Conntrack above `90 %`, increasing early drops, and a DHCP pool above `90 %` are imminent-capacity exceptions. Other cause metrics, including disk usage, explain evidence but do not independently imply router failure.
+7. **Scheduled checks never run on page load.** Their schedules are configured outside the UI and displayed read-only in [Settings › Checks](17-settings.md). A check that has not run is `Not run`, not passing.
+8. **Live first.** Default windows are `10m`, `1h`, and `24h`; `30d` belongs in the relevant detail view.
+9. **Proportions when useful.** Show talkers as share of WAN capacity, DHCP pools as percent used, conntrack as percent of `nf_conntrack_max`, and throughput as percent of configured plan speed. Retain accessible exact values.
+10. **No traffic-generating checks on page load.** Any active probes or external checks run only on a configured schedule.
 
 ---
 
 ## Layout & Key Views
 
-Designed around the question *"Is everything OK, and what changed?"* with **no generic "Records" scaffolding**. At `1440 × 900`, prioritize the health summary, WAN diagnosis, and recent change evidence; do not shrink text or cards to force every widget into the first viewport. Supporting detail may continue below the fold.
+The overview uses the same cross-tree lenses as the navigation. It does not duplicate every detail view as a standalone product section.
 
-- **Top-Bar Health Pill & Plain-Language Summary:** Active warnings and alerts surface in the top-bar Health pill alongside a single plain-language health sentence linking directly to [Health & Alerts](14-health-alerts.md). Name up to three highest-priority reasons and link each to its evidence; do not imply a security guarantee from a summary score.
-- **WAN Status Card:** Displays link state, IPv4/IPv6 addresses, gateway, RTT/loss/jitter with a short per-WAN trend, explicit lease wording (`"Lease 21 h remaining"` vs. total duration), failover state, and 1-click entry to the step-by-step *"Why is my internet not working?"* chain in [Diagnostics](15-diagnostics.md). Secondary standby or down WAN links (e.g., `pppoe0`) must show an explicit `"Standby"` or `"Down"` colored dot + label rather than `"–"` with a neutral dot.
-- **HA and Configuration State:** When configured and supported, show a compact VRRP role/VIP/peer-health summary and last transition, plus running-versus-saved configuration state and last commit. Label heuristic config-drift detection as such. Show a `commit-confirm` countdown only when a reliable source provides it; otherwise say it is unavailable. Link these summaries to [Redundancy](18-redundancy.md) and [Configuration](12-configuration.md).
-- **Hero Throughput Chart:** Scroll continuously between `200 ms` (5 Hz) netlink samples on both Overview and its kiosk view, following the [shared live chart behavior](../dashboard-features.md#1-interactive-behaviors). Keep tier history, event annotations, anomaly band, synchronized cursor, and export. Label directions in human **Download / Upload** terms (not ambiguous per-interface `↓/↑` where LAN `↑` means download) and explicitly note when LAN throughput exceeds WAN throughput due to local NAS or inter-VLAN traffic.
-- **Seven Unambiguous KPI Cards:** CPU (`> 80%` for 5 min warns; include softirq/PSI context in details), memory (show available and total), temperature (explicit sensor name: CPU / PCB / SFP), conntrack (`12.4k of 262k`; warns `> 75%`, crit `> 90%`, with nonzero `early_drop` / `insert_failed` deltas), clients (report `"Wi-Fi"` only when backed by local Wi-Fi or AP integration, disclosing the source), VPN, and optional Acceleration/Offload (explicitly stating whether `%` counts flows, packets, or bytes). Surface storage capacity and eMMC wear in a compact secondary resource summary linked to [System](11-system.md), not as an eighth KPI. Keep all secondary to the health summary and WAN diagnosis; show them together only when they remain legible at the selected density and viewport.
-- **Linked Top Talkers & Recent Events:** Top 5 clients + `other` (each linking directly to client detail) and the 10 most recent events with full date + time + timezone timestamps linking to their affected objects. Sparklines retain peak and p95 context where the stored rollup supports it. Surface the most relevant recent change in the initial overview; retain the full event list as supporting content below or behind its linked view.
+```mermaid
+flowchart TB
+    H["Prompt header: hostname, versions, uptime, mode/context, HA and config state"]
+    V["Deterministic verdict: state, reasons, evidence links, since"]
+    subgraph A["Row A"]
+        W["WAN lens summary"]
+        HS["Hosts lens summary"]
+    end
+    subgraph B["Row B"]
+        I["interfaces: CLI-shaped live table"]
+        L["log: latest curated events"]
+    end
+    R["Compact status lines for configured and supported roots"]
+    H --> V --> A --> B --> R
+```
+
+### 1. Prompt Header
+
+Show a copyable prompt line and system identity: hostname, VyOS version, kernel, uptime, HA role (only when configured and sourced), running-versus-saved config state, and last-refresh time. Display `strip-private` only if a verified, local presentation-only implementation exists; it must not alter stored data.
+
+### 2. Verdict
+
+- **State:** `Healthy`, `Degraded`, or `Down`. For `Degraded` or `Down`, show up to three plain-language reasons, each linked to its evidence and object path, plus a timestamp with timezone.
+- **Symptoms:** Multi-target reachability, DNS failure, HA split, and required configured-service failure are examples of symptoms. A single failed external target is not sufficient.
+- **Imminent capacity:** Conntrack above `90 %`, increasing conntrack early drops, and a DHCP pool above `90 %` may move the verdict. Disk, CPU, memory, temperature, NIC, certificate, or sensor readings are supporting evidence unless a separately specified symptom rule applies.
+- **Configuration state:** Show `Saved` or an unsaved-change warning, linked to the read-only [Configuration](12-configuration.md) view. Do not equate ordinary unsaved changes with degraded health. Show a `commit-confirm` countdown only if a reliable source provides it; imminent rollback may be a verdict reason.
+- **Starting network thresholds:** Latency `200 ms` warn / `500 ms` down; loss `10 %` warn / `20 %` down. These are initial targets, not verified defaults for every environment.
+- **HA:** When configured and sourced, show role and peer state. A split-brain condition or unexpected transition is a symptom.
+- The verdict is not a security guarantee. [Health & Alerts](14-health-alerts.md) contains the detailed checks and read-only Security Check.
+
+### 3. Row A: WAN and Hosts
+
+#### WAN
+
+Answer *"Is it the router, the ISP, or upstream?"* using the `wan` lens:
+
+- IPv4 and IPv6 per-target reachability for the ISP first hop and at least two anycast targets per family, when those probes are configured and valid.
+- Loss, RTT, jitter, and loaded-latency delta when utilization is above `70 %`.
+- Live RX/TX, with plan percentage when configured and raw `bps`/`pps` available as exact values.
+- Compact outage state, public address/change age, and CGNAT indication where sourced.
+- Last scheduled speed test with timestamp and router-originated/LAN-runner context.
+- Lease, PPPoE, or tunnel exception only when near expiry, recently reconnected, or down.
+- Link to [WAN](20-internet.md) and its reachability chain in [Diagnostics](15-diagnostics.md).
+
+Do not force a public IP, speed test, or lease card when the platform or configured source does not provide it. Secondary links show explicit `Standby` or `Down` only when that state is known.
+
+#### Hosts
+
+Answer *"Which devices are active, new, or using bandwidth?"* using the `hosts` lens:
+
+- Active IPv4/IPv6 hosts and `new in 24 h` when the required lease/neighbour sources are available.
+- Top five live talkers with hostnames and percent of WAN capacity, plus `10m` / `1h` / `24h` windows.
+- Device links resolve to the shared host identity used by [Traffic & Clients](04-traffic-clients.md).
+- Report Wi-Fi only when a local Wi-Fi or access-point integration supplies it.
+
+### 4. Row B: Interfaces and Log
+
+#### Interfaces
+
+Show a compact live `show interfaces`-aligned table in CLI order. Include interface name, link state, negotiated speed, and the installed image's verified status codes and columns. Child interfaces remain grouped under their parent. Surface non-up states and incrementing/nonzero errors clearly; show optics only where the module and source provide valid readings. Link to [Interfaces](02-interfaces-list.md) and [Interface Detail](03-interface-detail.md).
+
+The physical front-panel strip and detailed optics belong in the interface views, not in an assumed hardware inventory on Overview. Do not translate status codes until their meaning has been verified for the image.
+
+#### Log
+
+Show the five most relevant recent events, newest first, with full date/time/timezone, severity, affected config path or stable object ID, and a link to [Logs & Events](13-logs-events.md). Sources may include supported journal events, collector state changes, HA transitions, and configuration commits. Recent events and the `log` lens use one event identity and ordering rule.
+
+### 5. Compact Configured-Root Summaries
+
+Below the two primary rows, show one concise line per configured or explicitly allowed runtime root that has valid data. For example, `protocols` may summarize configured BGP/OSPF peers; `service` may summarize DNS/DHCP/NTP; `firewall` or `nat` may summarize rules and mappings; `system` may summarize resources and conntrack. Each line uses its literal root token, explains non-healthy state, and links to the same tree path and page used elsewhere.
+
+Do not create a fixed set of service/system/security tiles. Omit unconfigured roots and roots without a supported source. A valid empty result is distinct from a missing source and follows the shared [page-state contract](README.md#common-page-states--error-rules).
+
+### Mobile Order
+
+The palette is pinned first, followed by: verdict, WAN, Log, Hosts, Interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `Overview`, `WAN`, `Hosts`, `Log`, and `Tree`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 
 ## Data Sources & Cadence
 
-- **Throughput chart & per-core CPU:** `200 ms` (5 Hz) fast loop (`RTM_GETLINK` `IFLA_STATS64`, `/proc/stat`); the only 5 Hz elements on this page.
-- **All other cards:** `1 Hz` batched patch with smooth value transitions, per the [refresh cadence policy](../dashboard-features.md#1-interactive-behaviors).
-- **WAN state & probes:** Link/failover state `5 s` (plus event-driven `rtnetlink` flaps); gateway RTT/loss/jitter derived from fixed-target probes at `10 s`.
-- **KPIs & events:** Source collection and rollup cadence is `5–10 s` or event-driven. The latest values may be patched at the page's `1 Hz` presentation cadence; do not imply that a slower source was freshly collected.
+Sources are native: netlink, `/proc`, `/sys`, and approved local sockets, per the [Collector Source Map](../../architecture/collector-source-map.md). No collector calls a VyOS op-mode wrapper or a shell. Cadences are design targets; the cost on supported router hardware must be measured before commitment.
+
+| Data | Source | Cadence |
+| --- | --- | --- |
+| Reachability (ISP hop, two anycast targets per family) | Own ICMP/UDP probes | Target `1 s` per target; Diagnostics currently specifies `10 s`, open decision |
+| Interface rates and link | `RTM_GETLINK` `IFLA_STATS64` / `/sys/class/net/*/statistics` | `1 s`; chart fast loop is separately budgeted |
+| Outage history | Persisted probe-state transitions | On change |
+| Public IP | Netlink; external HTTPS/STUN echo only when required to identify external address/change | Netlink event-driven; echo `5–15 min` when required |
+| Speed test | One scheduled provider, preferably a LAN host/container runner | Daily, off-peak |
+| Hosts | `RTM_GETNEIGH` plus Kea control socket for leases/reservations | `5–10 s` |
+| New devices | First-seen MAC store | Event-driven |
+| Top talkers | Bounded ctnetlink accounting or per-host nftables counters | `1–2 s`, subject to profiling |
+| Events | `journald` and collector state changes | Event-driven |
+| DNS | PowerDNS recursor control socket | `5–10 s` |
+| DNSSEC | Synthetic known-signed and known-bogus lookups | Hourly |
+| DHCP pool usage | Kea control socket (`stat-lease4-get`) | `30 s` |
+| VPN | WireGuard genetlink / VICI socket | `5 s` |
+| NTP | chrony cmdmon socket | `60 s` |
+| Routing | FRR local sockets (JSON) | `10–30 s` |
+| HA | keepalived signals plus `conntrack-sync` stats | Event-driven plus `10 s` |
+| Firewall drops | nftables counters or `nflog` | `5 s` |
+| Forwards / UPnP | NAT config, nftables DNAT counters, `miniupnpd` lease file | `30 s` |
+| External exposure / RBL | Off-box scan / DNS blocklist lookup | Scheduled, never on page load |
+| CPU, PSI, memory | `/proc` | `2 s` |
+| Thermals | `hwmon` | `30 s` |
+| Disk | `statfs` | `5 min` |
+| Config state | Commit event plus running/saved config comparison | Event-driven plus `60 s` |
+| Port errors and optics | ethtool netlink statistics / module EEPROM | `5 s` deltas / `60 s` |
+
+Persisted stores required by the Overview include outage intervals, public-IP changes, first-seen MACs, and per-host daily byte totals. They must fit the `vyview.ring` retention budget (see the [roadmap](../../roadmap.md#4-decision-register)).
 
 ---
 
 ## UX & Consistency Constraints
 
-- Never place `"On this page → Links"` anchor items inside the left application rail.
-- Every KPI figure must reconcile identically with its destination page (**One Truth**).
-- The first viewport must make the health state, any current WAN failure, and the most relevant recent change easy to identify without reading the full KPI grid. Validate this hierarchy at desktop and mobile sizes; do not meet it by reducing the specified type or control sizes.
-- HA and configuration summaries and the expanded resource context are secondary. Omit or move them below the fold if they compromise the health, WAN, and recent-change hierarchy.
+- Every figure reconciles with its destination view (**One Truth**), including host counts, pool utilization, interface errors, and conntrack percentage.
+- The first viewport identifies health state and a current WAN failure without requiring a scan of all root summaries.
+- CLI output and copied prompt lines are never executed by the browser or server.
+- Keep accessible text and exact values alongside color, icons, or status codes.
+- Scheduled-check summaries state when a check last ran; a check that has never run is not passing.
 - Original field table: [brief-extracted.txt](../../reference/brief-extracted.txt) (pp. 14–15).

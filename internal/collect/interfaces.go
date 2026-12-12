@@ -27,12 +27,12 @@ const (
 	afInet  = 2
 	afInet6 = 10
 
-	iffUp          = 0x1
-	iffLoopback    = 0x8
+	iffUp           = 0x1
+	iffLoopback     = 0x8
 	iffPointToPoint = 0x10
-	iffRunning     = 0x40
-	iffNoARP       = 0x80
-	iffLowerUp     = 0x10000
+	iffRunning      = 0x40
+	iffNoARP        = 0x80
+	iffLowerUp      = 0x10000
 
 	arphrdEther    = 1
 	arphrdPPP      = 512
@@ -40,16 +40,16 @@ const (
 	arphrdPIMReg   = 779
 	arphrdNone     = 65534
 
-	iflaAddress  = 1
-	iflaIfName   = 3
-	iflaMTU      = 4
-	iflaLink     = 5
-	iflaQdisc    = 6
-	iflaMaster   = 10
+	iflaAddress   = 1
+	iflaIfName    = 3
+	iflaMTU       = 4
+	iflaLink      = 5
+	iflaQdisc     = 6
+	iflaMaster    = 10
 	iflaOperState = 16
-	iflaLinkInfo = 18
-	iflaStats64  = 23
-	iflaPropList = 52
+	iflaLinkInfo  = 18
+	iflaStats64   = 23
+	iflaPropList  = 52
 	iflaAltIfName = 53
 
 	iflaInfoKind = 1
@@ -116,37 +116,38 @@ type Address struct {
 }
 
 type Interface struct {
-	Index          int
-	Name           string
-	AltName        string
-	Description    string
-	Kind           string // "Ethernet", "VLAN", "PPPoE", "Bridge", "Bond", "WireGuard", "IPsec", "Loopback", "Tunnel", "Dummy", "Kernel"
-	InfoKind       string // raw kernel IFLA_INFO_KIND
-	Group          string // "Physical & L2", "Tunnels & VPN Overlays", "Loopback & Control"
-	KernelInternal bool
-	AdminUp        bool
-	LinkUp         bool
-	State          string // "Up", "Down"
-	SL             string // "u/u", "u/D", "A/D"
-	MTU            int
-	MAC            string
-	Qdisc          string
-	Driver         string
-	SpeedMbps      int // >0 when known
-	Duplex         string
-	CarrierChanges uint64
-	VLANID         int
-	ParentIndex    int
-	Parent         string
-	Depth          int
-	MasterIndex    int
-	VRF            string
-	ARPHRD         uint16
-	Flags          uint32
-	OperState      uint8
-	Addresses      []Address
-	Counters       Counters
-	HasStats       bool
+	Index             int
+	Name              string
+	AltName           string
+	Description       string
+	Kind              string // "Ethernet", "VLAN", "PPPoE", "Bridge", "Bond", "WireGuard", "IPsec", "Loopback", "Tunnel", "Dummy", "Kernel"
+	InfoKind          string // raw kernel IFLA_INFO_KIND
+	Group             string // "Physical & L2", "Tunnels & VPN Overlays", "Loopback & Control"
+	KernelInternal    bool
+	AdminUp           bool
+	LinkUp            bool
+	State             string // "Up", "Down"
+	SL                string // "u/u", "u/D", "A/D"
+	MTU               int
+	MAC               string
+	Qdisc             string
+	Driver            string
+	SpeedMbps         int // >0 when known
+	Duplex            string
+	CarrierChanges    uint64
+	HasCarrierChanges bool
+	VLANID            int
+	ParentIndex       int
+	Parent            string
+	Depth             int
+	MasterIndex       int
+	VRF               string
+	ARPHRD            uint16
+	Flags             uint32
+	OperState         uint8
+	Addresses         []Address
+	Counters          Counters
+	HasStats          bool
 }
 
 type VyOSMeta struct {
@@ -422,6 +423,7 @@ func EnrichFromSysfs(root fs.FS, ifaces []Interface) {
 		if data, err := fs.ReadFile(root, path.Join(dir, "carrier_changes")); err == nil {
 			if cc, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64); err == nil {
 				ifaces[i].CarrierChanges = cc
+				ifaces[i].HasCarrierChanges = true
 			}
 		}
 		if ifaces[i].Driver == "" {

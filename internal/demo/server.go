@@ -18,6 +18,9 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/aidiag"
+	"github.com/mihakralj/vyview/internal/auth"
 )
 
 //go:embed templates/*.html assets/*
@@ -59,9 +62,6 @@ func Handler() (http.Handler, error) {
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
 	tmpl, err := template.ParseFS(files, "templates/*.html")
 	if err != nil {
-		return nil, err
-	}
-	if err := parseProTemplates(tmpl); err != nil {
 		return nil, err
 	}
 	assets, err := fs.Sub(files, "assets")
@@ -169,10 +169,13 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			query := strings.TrimSpace(q.Get("q"))
 			search := SearchView{Shell: shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), Query: query}
 			for _, destination := range destinations {
+				if meta.HiddenPaths[destination.Path] {
+					continue
+				}
 				if matches(query, destination.Title, destination.Path) {
 					search.Results = append(search.Results, SearchHit{destination.Title, "", viewURL(destination.Path, scenario, rangeID, "scoutTheme", theme)})
 				}
-				if destination.Path == "/" || query == "" {
+				if destination.Path == "/" || destination.Path == "/ai-diagnostics" || query == "" {
 					continue
 				}
 				page, err := provider.Page(ctx, destination.Path, rangeID, scenario)
@@ -193,6 +196,12 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			}
 			return "search.html", search, "", nil
 		}
+		if reqPath == "/ai-diagnostics" {
+			return "ai.html", AIView{
+				Shell: shellWithMeta(reqPath, "AI Diagnostics", scenario, rangeID, theme, meta),
+				CSRF:  auth.CSRFFromContext(ctx),
+			}, "", nil
+		}
 		page, err := provider.Page(ctx, reqPath, rangeID, scenario)
 		if err != nil {
 			return "", nil, "", err
@@ -209,6 +218,17 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	aiHandler, err := aidiag.NewHandler(func(ctx context.Context) (aidiag.Snapshot, error) {
+		if source, ok := provider.(DiagnosticContextProvider); ok {
+			return source.DiagnosticContext(ctx)
+		}
+		return aidiag.Snapshot{}, errors.New("provider does not supply diagnostic context")
+	})
+	if err != nil {
+		return nil, err
+	}
+	mux.Handle("GET /api/ai/", aiHandler)
+	mux.Handle("POST /api/ai/", aiHandler)
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
@@ -294,8 +314,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return
 		}
 		var col struct {
-			Unit       string `json:"unit"`
-			Series     []struct {
+			Unit   string `json:"unit"`
+			Series []struct {
 				Label string `json:"label"`
 			} `json:"series"`
 			Timestamps []float64   `json:"timestamps"`
@@ -381,7 +401,27 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if len(frag) == 0 {
 				return nil, [32]byte{}, nil
 			}
-			return frag, sha256.Sum256(frag), nil
+			var shared Shell
+			switch view := data.(type) {
+			case OverviewView:
+				shared = view.Shell
+			case PageView:
+				shared = view.Shell
+			default:
+				return nil, [32]byte{}, fmt.Errorf("unsupported streaming view %T", data)
+			}
+			rail, err := renderBytes("rail", shared)
+			if err != nil {
+				return nil, [32]byte{}, err
+			}
+			payload, err := json.Marshal(struct {
+				HTML string `json:"html"`
+				Rail string `json:"rail"`
+			}{HTML: string(frag), Rail: string(rail)})
+			if err != nil {
+				return nil, [32]byte{}, err
+			}
+			return payload, sha256.Sum256(payload), nil
 		}
 
 		sendPatch := func(name string, data any, force bool) error {
@@ -394,13 +434,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			}
 			lastFragHash = h
 			hasLastFrag = true
-			payload, err := json.Marshal(struct {
-				HTML string `json:"html"`
-			}{HTML: string(frag)})
-			if err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", payload); err != nil {
+			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", frag); err != nil {
 				return err
 			}
 			return rc.Flush()
@@ -465,11 +499,29 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				}
 				if time.Since(lastPatch) >= patchInterval {
 					name, data, bad, err := buildView(r.Context(), targetPath, q)
+					if errors.Is(err, ErrNotFound) {
+						name = "page.html"
+						var meta ShellMeta
+						if mp, ok := provider.(MetaProvider); ok {
+							meta = mp.Meta(r.Context())
+						}
+						data = PageView{
+							Shell: shellWithMeta(targetPath, "Source unavailable", "", q.Get("range"), q.Get("scoutTheme"), meta),
+							Page: Page{
+								Path: targetPath, Title: "Source unavailable",
+								Description: "This view no longer has current source readings. Available views remain in navigation.",
+								Source:      "Collector availability",
+							},
+						}
+						err = nil
+					}
 					if bad == "" && err == nil {
 						if err := sendPatch(name, data, false); err != nil {
 							return
 						}
 						lastPatch = time.Now()
+					} else if err != nil {
+						log.Printf("refresh snapshot for %s: %v", targetPath, err)
 					}
 				}
 			}

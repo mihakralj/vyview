@@ -45,7 +45,8 @@ Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-cha
 - **Backend & Collectors:** Go (`CGO_ENABLED=0` static cross-compile for `linux/arm64` & `linux/amd64`), netlink (`vishvananda/netlink`, `mdlayher/netlink`, `google/nftables`, `ti-mo/conntrack`, `florianl/go-tc`, `wgctrl`, `mdlayher/ethtool`, ASK2 Generic Netlink `ynl --family ask`), direct `/proc` & `/sys` readers (including kernel sysfs `EXT_CSD` eMMC wear with zero `mmc-utils` dependency), local UNIX sockets (Kea, VICI, Podman), and allowlisted read-only CLIs (`vtysh`, `journalctl`, `chronyc`, `lldpcli`, `rec_control`).
 - **Storage:** Custom single-file, page-aligned, time-major multi-ring datastore (`fdatasync` batched every `60 s`, per-slot CRC32C, statistical cross-tier rollups, bounded `≤ 4 MiB` RAM tier warming, zero compaction, zero growth).
 - **Hypermedia & Real-Time UI:** [Datastar](https://data-star.dev) v1.0.x (~11 KB brotli self-hosted ES module) + official Datastar Go SDK (`github.com/starfederation/datastar-go/datastar`) over a single Server-Sent Events (`text/event-stream`) connection per open page.
-- **Charts, CSS & Icons (build-time only):** [uPlot](https://github.com/leeoniya/uPlot) (~19.5 KB brotli) wrapped in a `<vy-chart>` Web Component, server-rendered inline SVG (sparklines, small heatmaps, gauges, topology), lazy-loaded modular Apache ECharts (Sankey/large heatmaps), [UnoCSS](https://unocss.dev) CLI (`app.css`, ~6 KB brotli), locally embedded **IBM Plex Sans** & **IBM Plex Mono** WOFF2 fonts, and a subsetted SVG `<symbol>` sprite built from the project's Font Awesome Pro Kit (Font Awesome Pro 7.3.1 **Sharp Light** for private builds via `-tags fapro`; Font Awesome Free 7.x fallback for public/upstream builds; no runtime Kit JavaScript).
+- **Charts, CSS & Icons (build-time only):** [uPlot](https://github.com/leeoniya/uPlot) (~19.5 KB brotli) wrapped in a `<vy-chart>` Web Component, server-rendered inline SVG (sparklines, small heatmaps, gauges, topology), lazy-loaded modular Apache ECharts (Sankey/large heatmaps), [UnoCSS](https://unocss.dev), locally embedded **IBM Plex Sans** & **IBM Plex Mono** WOFF2 fonts, and a subsetted **IBM Carbon SVG** sprite. The Carbon-aligned interface uses protanopia-tested contrast, status shapes/text, and chart line patterns instead of relying on red/green distinctions.
+- **Capability-driven live UI:** Software-only and hardware-accelerated VyOS systems share the same interface. Missing sensor readings and unsupported hardware sections are hidden, including readings lost after a successful collection. Valid measured zeros remain visible; source-specific labels, connector types, and optical thresholds are never inferred from a reference router.
 
 ## Target Resource Budgets (LS1046A Reference)
 
@@ -70,11 +71,13 @@ go run ./cmd/vyview
 
 Open `http://127.0.0.1:8080`. Time ranges are fixture-backed and retained in the URL. Switch scenarios with `?scenario=normal`, `?scenario=warning` (default), or `?scenario=unavailable`. For a different local port, run `go run ./cmd/vyview -addr 127.0.0.1:8081`.
 
-When developing the UI, `mise exec -- make demo` rebuilds the CSS before starting the server. With Go, Node, and npm already on your PATH, use `npm ci` to install dependencies and `make demo` to rebuild and run without mise.
+When developing the UI, `mise exec -- make demo` rebuilds the icons, CSS, and charts before starting the server. With Go, Node, and npm already on your PATH, use `npm ci --ignore-scripts` to install dependencies without lifecycle scripts/build telemetry and `make demo` to rebuild and run without mise.
 
 Use the sidebar (collapsible via `[`) or **More** on mobile to visit all demo pages. Press **Ctrl+K** or **Cmd+K** to search pages and fixture records. Try an interface detail tab, longest-prefix lookup under **Routing → RIB / FIB**, the **Configuration → Diff** inspector, the clickable topology, or the simulated journal replay. **Settings** changes the scenario and theme; these preferences are carried in links rather than stored globally.
 
 The demo defaults to the dark palette from the [Design System](docs/ui/design-system.md). In **Settings**, choose **Light theme** or **System theme** to use the light palette or follow your system preference.
+
+**AI Diagnostics** adds a transient API-key field, provider/custom endpoint selection and models discovered by **Check endpoint**. Choose Security review, Optimization review or Health review, or enter your own prompt. Reviews include a minimized router snapshot; optionally preview the exact context first. Nothing is applied to the router. Keys are not saved, API charges may apply, and custom endpoints can reach private/local servers from the router. Use only trusted destinations and protect dashboard access with HTTPS or an SSH tunnel. The demo sends simulated evidence; see the [AI Diagnostics contract](docs/ui/pages/19-ai-diagnostics.md).
 
 The experimental `live` mode reads telemetry from the local host and can use the optional `probe` helper. To try it locally without persistent storage or the privileged helper, run `go run ./cmd/vyview -mode live -data-path none -probe-sock none`; it remains bound to loopback by default. This is a development mode, not a substitute for validating the installer, authentication, permissions, or collectors on a supported VyOS image. The binary also has a `probe` mode for the separate privileged helper.
 
@@ -96,7 +99,7 @@ export MISE_STATE_DIR="$PWD/.tools/mise-state"
 export MISE_CACHE_DIR="$PWD/.tools/mise-cache"
 mise trust
 mise install
-mise exec -- npm ci
+mise exec -- npm ci --ignore-scripts
 mise exec -- make check
 ```
 
@@ -122,6 +125,6 @@ All architecture specifications, UI standards, page specs, roadmap milestones, r
 - **[Security & MCP Model](docs/architecture/security-and-mcp.md)** — Read-only GUI requirements, secret redaction, privacy, FA Pro dual-pack licensing, and target MCP `commit-confirm` safety model.
 - **[Deployment & Packaging](docs/architecture/deployment-and-packaging.md)** — `.deb` / upstream CLI sketch, RBAC `operator-group`, systemd units, USB `--data-path`, and delayed boot start.
 - **[Performance & Testing](docs/architecture/performance-and-testing.md)** — LS1046A resource budgets, per-collector CPU estimates, and CI/soak/MCP safety gates.
-- **[UI & Page Specifications](docs/ui/information-architecture.md)** — [Design System](docs/ui/design-system.md), [Dashboard Features & Mockups](docs/ui/dashboard-features.md), and all [18 Page Specifications](docs/ui/pages/README.md).
+- **[UI & Page Specifications](docs/ui/information-architecture.md)** — [Design System](docs/ui/design-system.md), [Dashboard Features & Mockups](docs/ui/dashboard-features.md), and the [Page Specifications](docs/ui/pages/README.md).
 - **[Roadmap, Decisions & Risks](docs/roadmap.md)** — current implementation baseline, `v0.1`–`v0.4` release gates, decision register, and risk register.
 - **[Reviews & Audits](docs/reviews/monitoring-gap-analysis.md)** — [Design Brief Analysis](docs/reviews/design-brief-analysis.md), [Monitoring Gap Analysis](docs/reviews/monitoring-gap-analysis.md), [@Haico Feedback](docs/reviews/feedback-haico.md), and [@Daegara Feedback](docs/reviews/feedback-daegara.md).

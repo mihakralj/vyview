@@ -2,6 +2,8 @@
 
 > **Primary Question:** *"What is wrong right now, since when, and am I protected well enough?"* · **Route:** `/health`
 
+> **Navigation:** Cross-cutting evidence view linked from the Overview verdict. The verdict leaves `Healthy` only on symptoms (see [Overview](01-overview.md#2-verdict)), while the checks below remain the full evidence list, including cause metrics.
+
 ---
 
 ## Layout & Key Views

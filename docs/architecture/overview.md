@@ -12,8 +12,8 @@
 
 - **Web GUI is strictly read-only by construction:** There are no mutating web endpoints, no shell access, and no secret reveal controls.
 - **Opt-in MCP interface for AI assistants:** Alongside the read-only web UI, an opt-in Model Context Protocol (MCP) interface lets AI assistants answer operational questions in a single prompt, run gated on-demand diagnostics (`ping`/`traceroute`), and perform audit-logged configuration changes exclusively through VyOS's native `set → commit-confirm → save` workflow.
-- **Self-contained embedded footprint:** One static Go binary (`CGO_ENABLED=0`) plus one pre-allocated multi-ring data file (`vyview.ring`), powered by Datastar, UnoCSS, Font Awesome Pro Sharp Light from the project Pro Kit (with Free fallback), IBM Plex Sans/Mono, and uPlot.
-- **Hardware targets:** Reference platform is the **NXP LS1046A "Mono Gateway"** (4× Cortex-A72, `arm64`, Linux 6.18, VyOS 1.5/rolling, eMMC/SD flash), with full functional and CI parity on stock `x86_64` VyOS. Optional platform modules declare capabilities and degrade gracefully when absent.
+- **Self-contained embedded footprint:** One static Go binary (`CGO_ENABLED=0`) plus one pre-allocated multi-ring data file (`vyview.ring`), powered by Datastar, UnoCSS, IBM Carbon SVGs, IBM Plex Sans/Mono, and uPlot.
+- **Hardware targets:** Support diverse VyOS installations, including virtual machines and software-only routers as well as accelerated `arm64` and `x86_64` platforms. The NXP LS1046A "Mono Gateway" is a reference test platform, not an assumed hardware inventory. Present only capabilities and individual readings supplied by actual sources; hide unavailable sensors, including formerly working ones, and restore them when valid measurements return. Measured zero is data, not absence. The shared [page-state contract](../ui/pages/README.md#common-page-states--error-rules) governs navigation and partial failures.
 
 ---
 
@@ -68,10 +68,10 @@ Every common operational question is answerable in **≤ 3 clicks in the GUI** a
 
 | Question | GUI Path (Clicks) | Evidence Surfaced |
 | --- | --- | --- |
-| *"Is everything OK, and what changed?"* | Overview (`0`) | Top-bar Health pill + plain-language sentence, WAN card, 7 KPIs, dated recent events |
-| *"Why is my internet not working?"* | Overview → WAN card / Diagnostics (`1`) | Step-by-step chain highlighting first failing step (`Link → DHCP/IP → Default route → Gateway RTT/loss → DNS → External probe`) + recent WAN events & last commit |
+| *"Is the internet working, and is it me or the ISP?"*, *"Why is it slow, and who is using it?"*, *"Where is device X?"* | Overview (`0`), WAN, Hosts, `Ctrl+K` palette | Verdict with named reasons, WAN lens with per-target reachability, Hosts lens with top talkers as `%` of WAN, dated recent events |
+| *"Why is my internet not working?"* | Overview → WAN lens / Diagnostics (`1`) | Step-by-step chain highlighting first failing step (`Link → DHCP/IP → Default route → Gateway RTT/loss → DNS → External probe`) + recent WAN events and last commit |
 | *"Why is … not working?"* (device, site, VPN) | `Ctrl/Cmd-K` → query (`1`) → match (`2`) | Device: lease, ARP/NDP, port, matching firewall rules/drops. Site: DNS, conntrack, NAT, drops. VPN: handshake/SA state |
-| *"What devices are visible to my router?"* | Traffic & Clients → Inventory (`1`) → device (`2`) | Per-segment/VLAN OT asset inventory: name, IP, MAC, OUI vendor, identity source (DHCP/ARP/NDP/LLDP), first/last seen, detected protocols, traffic |
+| *"What devices are visible to my router?"* | Hosts (`1`) → device (`2`) | Per-segment/VLAN OT asset inventory: name, IP, MAC, OUI vendor, identity source (DHCP/ARP/NDP/LLDP), first/last seen, detected protocols, traffic |
 | *"Is my firewall safe?"* | Firewall & NAT (`1`) → Security check (`2`) | Read-only pass/fail audit: WAN default drop, no exposed WAN services, port forwards + rules, zones without policy, never-matched rules, DNS-bypass detection |
 | *"Am I protected well enough?"* | Health pill (`1`) → Security (`2`) | Combined posture score: firewall check + default password / factory SSH key detection, SSH management-only, image age, cert expiry, unexpected open ports |
 | *"If something fails, what takes over?"* | Redundancy (`1`) | VRRP master/backup, `conntrack-sync` state, WAN failover path, MRP ring status |

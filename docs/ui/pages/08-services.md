@@ -13,7 +13,7 @@
 - **Time Sync (Chrony NTP & PTP):** Synchronized stratum, offset, jitter, sources (warn unsynchronized `> 10 min`), plus **PTP clock offset and sync state** when `ptp4l`/`phc2sys` is present.
 - **Additional Router Services (shown when configured):** Active SSH sessions (read-only; no session kill), LLDP neighbor table, mDNS repeater, IPv6 Router Advertisements, Dynamic DNS (warn mismatch `> 15 min`), UPnP/NAT-PMP mappings, and SNMP summary (communities/secrets redacted).
 
-*(High-availability failover services — VRRP, `conntrack-sync`, WAN failover, and MRP rings — live in the dedicated [Redundancy](18-redundancy.md) section.)*
+*Configured service views map to `service`; routing to `protocols`; VPN interfaces to `interfaces`; and VRRP / `conntrack-sync` to `high-availability` where the installed image and sources support them. The [Redundancy](18-redundancy.md) page is the detail view for that root, not a separate invented config section.*
 
 ---
 

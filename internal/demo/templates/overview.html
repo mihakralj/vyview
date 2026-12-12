@@ -11,13 +11,13 @@
           {{range .Ranges}}<a href="{{.Href}}" {{if .Selected}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
         </div>
       </div>
-      {{if .Alert}}<div class="alert" role="status"><span aria-hidden="true">⚠</span><strong>{{if .Shell.Live}}Notice{{else}}Demo notice{{end}}</strong><span>{{.Alert}}</span><a href="{{index .EvidenceLinks `/health`}}">View health</a></div>{{end}}
-      <div class="hero-grid">
+      {{if .Alert}}<div class="alert" role="status">{{template "status-icon" "warning"}}<strong>{{if .Shell.Live}}Notice{{else}}Demo notice{{end}}</strong><span>{{.Alert}}</span><a href="{{index .EvidenceLinks `/health`}}">View health</a></div>{{end}}
+      <div class="hero-grid{{if and .Shell.Live (not .HasThroughput)}} hero-grid-no-chart{{end}}">
         <div class="hero-side{{if .Shell.Live}} hero-side-single{{end}}">
           {{if not .Shell.Live}}
           <section class="card wan" aria-labelledby="wan-title">
             <div class="card-heading"><h2 id="wan-title"><a href="{{index .EvidenceLinks `wan`}}">WAN · {{.WANName}}</a></h2><span class="source">Fixture</span></div>
-            <p class="state {{if eq .WANState `Up`}}state-ok{{else}}state-unknown{{end}}"><span aria-hidden="true">●</span> {{.WANState}}</p>
+            <p class="state {{if eq .WANState `Up`}}state-ok{{else}}state-unknown{{end}}">{{template "status-icon" .WANState}} {{.WANState}}</p>
             <p class="wan-address">{{.WANAddress}}</p>
             {{if or .WANPrefix .WANGateway}}<p class="muted mono">{{if .WANPrefix}}{{.WANPrefix}}{{end}}{{if and .WANPrefix .WANGateway}} · {{end}}{{if .WANGateway}}gateway {{.WANGateway}}{{end}}</p>{{end}}
             {{if or .WANLatency .WANLoss .WANLease}}<div class="wan-meta">{{if .WANLatency}}<span>Gateway RTT <strong>{{.WANLatency}}</strong></span>{{end}}{{if .WANLoss}}<span>Loss <strong>{{.WANLoss}}</strong></span>{{end}}{{if .WANLease}}<span>Lease <strong>{{.WANLease}}</strong></span>{{end}}</div>{{else}}<p class="muted">No demo sample available</p>{{end}}
@@ -25,10 +25,10 @@
           {{end}}
           <section id="links" class="card" aria-labelledby="links-title">
             <div class="card-heading"><h2 id="links-title"><a href="{{index .EvidenceLinks `/interfaces`}}">{{if .Shell.Live}}Interfaces{{else}}Links{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-            {{if .Links}}<ul class="link-list">{{range .Links}}<li><span><span class="link-dot {{if eq .State `Up`}}ok{{else}}unknown{{end}}" aria-hidden="true">●</span> <a href="{{index $.EvidenceLinks .Name}}"><strong>{{.Name}}</strong></a> <span class="muted">{{.Description}}</span></span><span class="mono link-rate"><span class="btop-dir-tx">↑</span> {{.TX}} <span class="muted">/</span> <span class="btop-dir-rx">↓</span> {{.RX}}</span></li>{{end}}</ul>{{else}}<p class="empty">Link data unavailable</p>{{end}}
+            {{if .Links}}<ul class="link-list">{{range .Links}}<li><span><span class="link-dot {{if eq .State `Up`}}ok{{else}}unknown{{end}}">{{template "status-icon" .State}}<span class="sr-only">{{.State}}</span></span> <a href="{{index $.EvidenceLinks .Name}}"><strong>{{.Name}}</strong></a> <span class="muted">{{.Description}}</span></span>{{if or .TX .RX}}<span class="mono link-rate"><span class="btop-dir-tx">TX</span> {{.TX}} <span class="muted">/</span> <span class="btop-dir-rx">RX</span> {{.RX}}</span>{{end}}</li>{{end}}</ul>{{else}}<p class="empty">Link data unavailable</p>{{end}}
           </section>
         </div>
-        <section class="card chart-card" aria-labelledby="chart-title">
+        {{if or (not .Shell.Live) .HasThroughput}}<section class="card chart-card" aria-labelledby="chart-title">
           <div class="card-heading chart-heading"><div><h2 id="chart-title">{{if .Shell.Live}}Throughput · All interfaces{{else}}Throughput · WAN {{.WANName}}{{end}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}aggregate physical TX/RX stream{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
           {{if .Shell.Live}}
           <vy-chart id="overview-total-chart" data-metric="iface:all" data-range="{{.RangeID}}" data-mode="btop" data-unit="bps" data-height="230">
@@ -45,12 +45,12 @@
           <div class="chart-labels"><span>{{(index .Points 0).Label}}</span><span>Most recent sample</span></div>
           <details class="chart-details"><summary>View chart data</summary><div class="table-wrap"><table><thead><tr><th>Sample</th><th>Receive</th><th>Transmit</th></tr></thead><tbody>{{range .Points}}<tr><td>{{.Label}}</td><td>{{.RX}} {{$.ChartUnit}}</td><td>{{.TX}} {{$.ChartUnit}}</td></tr>{{end}}</tbody></table></div></details>
           {{else}}<p class="empty">{{if .Shell.Live}}Collecting live samples…{{else}}Throughput data unavailable{{end}}</p>{{end}}
-        </section>
+        </section>{{end}}
       </div>
-      <section id="resources" aria-labelledby="resources-title">
+      {{if .KPIs}}<section id="resources" aria-labelledby="resources-title">
         <div class="section-title"><h2 id="resources-title"><a href="{{index .EvidenceLinks `/system`}}">Resources &amp; status</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-        <div class="kpi-grid">{{range .KPIs}}<article class="card kpi status-{{.Status}}"><h3>{{.Name}}</h3><p class="kpi-value">{{.Value}}</p><p class="muted">{{.Detail}}</p><span class="status-label">{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else}}Unknown{{end}}</span></article>{{end}}</div>
-      </section>
+        <div class="kpi-grid">{{range .KPIs}}<article class="card kpi status-{{.Status}}"><h3>{{.Name}}</h3><p class="kpi-value">{{.Value}}</p><p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else}}Unknown{{end}}</span></article>{{end}}</div>
+      </section>{{end}}
       <div class="bottom-grid">
         <section id="traffic" class="card" aria-labelledby="traffic-title">
           <div class="card-heading"><h2 id="traffic-title"><a href="{{index .EvidenceLinks `/clients`}}">{{if .Shell.Live}}Top talkers{{else}}Top talkers · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
@@ -58,7 +58,7 @@
         </section>
         <section id="events" class="card" aria-labelledby="events-title">
           <div class="card-heading"><h2 id="events-title"><a href="{{index .EvidenceLinks `/logs`}}">{{if .Shell.Live}}Recent events{{else}}Recent events · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Events}}<ul class="event-list">{{range .Events}}<li><time>{{.Time}}</time><span class="event-dot {{.Status}}" aria-hidden="true">●</span><span><strong>{{.Kind}}</strong><small>{{.Description}}</small></span></li>{{end}}</ul>{{else}}<p class="empty">{{if .Shell.Live}}Journal collector not yet wired in live mode.{{else}}Event data unavailable{{end}}</p>{{end}}
+          {{if .Events}}<ul class="event-list">{{range .Events}}<li><time>{{.Time}}</time><span class="event-dot {{.Status}}">{{template "status-icon" .Status}}<span class="sr-only">{{.Status}}</span></span><span><strong>{{.Kind}}</strong><small>{{.Description}}</small></span></li>{{end}}</ul>{{else}}<p class="empty">{{if .Shell.Live}}Journal collector not yet wired in live mode.{{else}}Event data unavailable{{end}}</p>{{end}}
         </section>
       </div>
       <footer>{{.Shell.Footer}}</footer>

@@ -11,6 +11,28 @@ import (
 
 type testProvider struct{ Fixtures }
 
+func TestAIDiagnosticsPage(t *testing.T) {
+	handler, err := Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/ai-diagnostics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AI Diagnostics page: got %d, want 200", rec.Code)
+	}
+	for _, text := range []string{"AI Diagnostics", `type="password"`, "Check endpoint", "Security review", "Optimization review", "Health review", "Preview context before sending"} {
+		if !strings.Contains(rec.Body.String(), text) {
+			t.Errorf("missing AI control %q", text)
+		}
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/ai/models", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("AI POST without origin protection: got %d, want 403", rec.Code)
+	}
+}
+
 func (testProvider) Page(_ context.Context, path, rangeID, scenario string) (Page, error) {
 	if path != "/system" {
 		return Page{}, ErrNotFound
