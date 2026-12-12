@@ -29,7 +29,7 @@ The overview uses the same cross-tree lenses as the navigation. It does not dupl
 
 ```mermaid
 flowchart TB
-    H["Prompt header: hostname, versions, uptime, mode/context, HA and config state"]
+    H["Prompt header: hostname, versions, uptime, selected path, HA and config state"]
     V["Deterministic verdict: state, reasons, evidence links, since"]
     subgraph A["Row A"]
         W["WAN lens summary"]
@@ -102,7 +102,7 @@ Do not create a fixed set of service/system/security tiles. Omit unconfigured ro
 
 ### Mobile Order
 
-The palette is pinned first, followed by: verdict, WAN, Log, Hosts, Interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `Overview`, `WAN`, `Hosts`, `Log`, and `Tree`; see [Information Architecture](../information-architecture.md#activity-rail).
+The palette is pinned first, followed by: verdict, wan, log, hosts, interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `overview`, `wan`, `hosts`, `log`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 

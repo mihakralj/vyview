@@ -14,6 +14,8 @@
       </div>
       {{if gt (len .Tabs) 1}}<nav class="tabs" aria-label="Section views">{{range .Tabs}}<a href="{{.Href}}" {{if
           .Current}}aria-current="page" {{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
+      {{if eq .Path `/config`}}{{if .MissingNode}}<p class="alert" role="status">That path is no longer available. Showing the nearest saved parent.</p>{{end}}
+      {{if .Node}}<p><code>{{.Node}}</code> · <a href="{{.ParentURL}}">Up one level</a></p>{{end}}{{end}}
       {{if and (not .Options) .CLI.Note}}<details class="cli-reference">
         <summary>CLI equivalent{{if .CLI.Commands}} · <code>{{index .CLI.Commands 0}}</code>{{end}}</summary>
         <section aria-label="CLI equivalent">
@@ -24,11 +26,17 @@
         </section>
       </details>{{end}}
       {{if .Options}}
+      <div class="card-stack">
       <section class="card">
         <h2>{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}</h2>
         <nav class="tabs" aria-label="{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}">{{range .Options}}<a href="{{.Href}}" {{if
             .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
       </section>
+      {{if .ToolLinks}}<section class="card">
+        <h2>Tools</h2>
+        <ul class="tree-index" aria-label="Dashboard tools">{{range .ToolLinks}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>
+      </section>{{end}}
+      </div>
       {{else}}
       {{if .SummaryMetrics}}<section aria-label="Snapshot summary">
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">
@@ -296,30 +304,39 @@
         </ul>
       </section>
       {{end}}
-      {{if and (eq .Path `/config`) (eq .TabID `tree`) .ConfigTree}}
+      {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
           <h2 id="config-tree-title">Saved configuration tree</h2>
-          <span class="source">Server-redacted · read-only</span>
+          {{if .Node}}<div class="iface-toolbar"><button type="button" data-copy="{{.Node}}">Copy path</button><span data-copy-status aria-live="polite"></span></div>{{else}}<span class="source">Server-redacted · read-only</span>{{end}}
         </div>
-        <div class="config-tree">
+        {{if .ConfigTree}}<div class="config-find" hidden>
+          <label for="config-query">Find a node</label>
+          <div class="config-find-field"><input type="search" id="config-query" placeholder="Search by path or value" autocomplete="off" spellcheck="false" aria-controls="saved-nodes">
+            <button type="button" data-clear-config hidden>Clear search</button></div>
+          <p data-config-results role="status"></p>
+        </div>
+        <div class="config-tree" id="saved-nodes" data-parent-path="{{.Node}}">
           {{range .ConfigTree}}{{template "config-node" .}}{{end}}
-        </div>
+        </div>{{else}}<p class="empty">{{if .ConfigUnavailable}}Saved configuration is unavailable.{{else if .Node}}This branch has no child nodes.{{else}}The saved configuration contains no nodes.{{end}}</p>{{end}}
       </section>
       {{end}}
-      {{if and (eq .Path `/config`) (eq .TabID `set`) .SetBlock}}
+      {{$configSet := and (eq .Path `/config`) (eq .TabID `set`)}}{{if $configSet}}
       <section class="card analytics" aria-labelledby="config-set-title">
         <div class="card-heading">
           <h2 id="config-set-title">Set commands (redacted)</h2>
           <div class="iface-toolbar">
-            <button type="button" class="copy-set-btn" data-copy="{{.SetBlock}}">Copy set commands</button>
-            <span class="source" data-copy-status role="status"></span>
+            {{with .AllSetURL}}<a href="{{.}}">All set commands</a>{{end}}
+            {{if .SetBlock}}<button type="button" data-copy-target="config-set-commands">Copy set commands</button>{{end}}
+            <span class="muted" data-copy-status role="status"></span>
           </div>
         </div>
-        <pre class="config-block"><code>{{.SetBlock}}</code></pre>
+        {{if .SetBlock}}<pre class="config-block"><code id="config-set-commands">{{.SetBlock}}</code></pre>
+        {{else}}<p class="empty">{{if .ConfigUnavailable}}Saved configuration is unavailable.{{else}}The saved configuration contains no set commands.{{end}}</p>{{end}}
+        {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      <section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else}}Records{{end}}</h2>
@@ -518,7 +535,7 @@
         {{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No records
           match this view.{{end}}</p>{{end}}
         {{if eq .Path `/interfaces`}}<p data-copy-status role="status"></p>{{end}}
-      </section>
+      </section>{{end}}
       {{if .ZoneRows}}<section class="card analytics" aria-labelledby="zone-title">
         <div class="card-heading">
           <h2 id="zone-title">Zone policy matrix · from → to</h2><span class="source">Fixture · illustrative</span>
@@ -572,14 +589,14 @@
 </html>
 {{define "config-node"}}
 {{if .Children}}
-<details class="config-branch" open>
-  <summary>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<strong>{{.Name}}</strong>{{end}} <span class="muted">{ {{len .Children}} }</span></summary>
-  <div class="config-children">{{range .Children}}{{template "config-node" .}}{{end}}</div>
+<details class="config-branch" data-config-path="{{.Path}}">
+  <summary><strong>{{.Name}}</strong> <span class="config-count">{{len .Children}} {{if eq (len .Children) 1}}entry{{else}}entries{{end}}</span></summary>
+  <div class="config-children">{{range .Children}}{{template "config-node" .}}{{end}}{{with .Href}}<a href="{{.}}">Open operational view</a>{{end}}</div>
 </details>
 {{else}}
 <div class="config-leaf">
   <span class="config-key">{{.Name}}</span>
-  {{if .Redacted}}<span class="config-redacted">[REDACTED]</span>{{else if .Value}}<code class="config-val">{{.Value}}</code>{{end}}
+  {{if .Redacted}}{{if not .Block}}<span class="config-redacted">[REDACTED]</span>{{end}}{{else if .Value}}<code class="config-val">{{.Value}}</code>{{else if .Block}}<span class="muted">{}</span>{{end}}
 </div>
 {{end}}
 {{end}}

@@ -96,7 +96,12 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		if r.URL.Path == "/login" {
+		if r.URL.Path == "/login" && m.cfg.Mode != "mtls" {
+			if m.cfg.TrustProxy && !m.isHTTPS(r) {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "Open the dashboard over HTTPS to sign in.", http.StatusForbidden)
+				return
+			}
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				m.handleLoginGet(w, r, "", http.StatusOK)
 				return
@@ -109,7 +114,7 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		if r.URL.Path == "/logout" {
+		if r.URL.Path == "/logout" && m.cfg.Mode != "mtls" {
 			if r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
@@ -187,11 +192,13 @@ func (m *Manager) handleLoginGet(w http.ResponseWriter, r *http.Request, errMsg 
 		CSRF     string
 		Next     string
 		Error    string
+		Remember bool
 	}{
 		Hostname: m.cfg.Hostname,
 		CSRF:     csrf,
 		Next:     sanitizeNext(r.URL.Query().Get("next")),
 		Error:    errMsg,
+		Remember: r.Method != http.MethodPost || r.PostForm.Get("remember") == "yes",
 	})
 }
 
@@ -242,6 +249,10 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Unlock()
 
+	maxAge := 0
+	if r.PostFormValue("remember") == "yes" {
+		maxAge = int(absoluteTimeout.Seconds())
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sid,
@@ -249,7 +260,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 		Secure:   m.isHTTPS(r),
-		MaxAge:   int(absoluteTimeout.Seconds()),
+		MaxAge:   maxAge,
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
@@ -437,8 +448,10 @@ const loginHTML = `<!doctype html>
       <label>Password
         <input type="password" name="password" autocomplete="current-password" required>
       </label>
+      <label class="login-remember"><input type="checkbox" name="remember" value="yes" {{if .Remember}}checked{{end}}> Keep me signed in on this browser</label>
       <button type="submit" class="login-submit">Sign in</button>
     </form>
+    <p class="login-note">Sessions expire after 12 hours idle or 7 days total. Sign out on shared devices.</p>
   </main>
 </body>
 </html>

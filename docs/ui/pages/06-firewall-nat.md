@@ -2,7 +2,7 @@
 
 > **Primary Questions:** *"What traffic is allowed or blocked, which rules are actually hit, and is my firewall safe?"* · **Routes:** `/firewall`, `/nat`
 
-> **Navigation:** Maps to configured `firewall` and `nat` paths; flowtable status may link to `system › acceleration`. Firewall Log, rule counters, port forwards/UPnP, and exposure checks remain views of this data, not a separate Security root. The Firewall Log offers an **explain this drop** view showing the matching rule and state notes such as out-of-state `TCP:FA`. Exposure checks are scheduled, off-box where they need an outside vantage point, and reported as exception chips on Overview; they never run on page load. Firewall drop spikes alert only when LAN-sourced or when the rate changes suddenly; WAN-inbound drop noise stays a sparkline.
+> **Navigation:** Configured `firewall` and `nat` paths stay in Configuration; flowtable status may link to `system › dataplane`. The operational `nat` item is separate from `conntrack` and shows only SNAT/DNAT translations observed in the available connection-tracking snapshot, not configured rules. Firewall Log, rule counters, port forwards/UPnP, and exposure checks remain views of supported sources, not a separate Security root. The Firewall Log offers an **explain this drop** view showing the matching rule and state notes such as out-of-state `TCP:FA`. Exposure checks are scheduled, off-box where they need an outside vantage point, and reported as exception chips on Overview; they never run on page load. Firewall drop spikes alert only when LAN-sourced or when the rate changes suddenly; WAN-inbound drop noise stays a sparkline.
 
 ---
 
@@ -22,7 +22,7 @@ Presents VyOS `nftables` policies in a familiar **FortiGate / OPNsense policy-ta
   4. Zones without an attached policy
   5. Rules never matched in `30 d`
   6. Clients bypassing the router's DNS resolver
-- **Groups, NAT/NAT66 & Flowtables:** Address/network/port/domain groups with where-used links; SNAT/DNAT/NAT66 rule tables; hardware/software flowtable offload counters (`[OFFLOAD]` / `[HW_OFFLOAD]`); links to the virtualized Conntrack & NAT view.
+- **Groups, NAT/NAT66 & Flowtables:** Address/network/port/domain groups with where-used links; desired SNAT/DNAT/NAT66 rule tables when supported sources exist; hardware/software flowtable offload counters (`[OFFLOAD]` / `[HW_OFFLOAD]`); active translations link to the separate `nat` view. Do not infer configured rules from conntrack translations.
 
 ---
 

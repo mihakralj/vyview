@@ -1,37 +1,236 @@
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
 
-test('mobile tree opens as a sheet and preserves the selected path across modes', async ({ page }) => {
+test('mobile navigation opens Configuration without switching modes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  const tree = page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'Tree' })
+  const tree = page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'more' })
+  const mobile = page.getByRole('navigation', { name: 'Page navigation' })
+  const mobileLabels = await mobile.locator('a').allTextContents()
+  expect(mobileLabels.every(label => label === label.toLowerCase())).toBe(true)
   await tree.click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(tree).toBeFocused()
   await tree.click()
-  await page.getByRole('dialog').getByRole('link', { name: 'interfaces' }).click()
-  await page.getByRole('main').getByRole('link', { name: 'ethernet eth0' }).click()
-  await page.getByRole('link', { name: 'Inspect configuration', exact: true }).click()
-  await expect(page.locator('.config-block').first()).toContainText('set interfaces ethernet eth0 address')
-  await page.getByRole('link', { name: 'View in Operate' }).click()
-  await expect(page.getByRole('main').getByRole('heading', { name: 'interfaces ethernet eth0' })).toBeVisible()
+  await page.getByRole('dialog').getByRole('link', { name: 'configuration', exact: true }).click()
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Saved configuration tree' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
-test('rail places lenses before configured roots and opens the selected branch', async ({ page }) => {
+test('Configuration branches expand and collapse in place without JavaScript', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  try {
+    const page = await context.newPage()
+    await page.goto('/?range=1h&scoutTheme=light')
+    const rail = page.getByRole('navigation', { name: 'Main navigation' })
+    await rail.getByRole('link', { name: 'configuration', exact: true }).click()
+    await expect(rail.getByRole('link', { name: 'configuration', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(rail.getByRole('link', { name: 'overview', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /^(Operate|Configure)$/, includeHidden: true })).toHaveCount(0)
+    const tree = page.getByRole('region', { name: 'Saved configuration tree' })
+    const root = tree.locator('summary').filter({ hasText: /^interfaces\b/ })
+    const child = tree.locator('summary').filter({ hasText: /^ethernet eth0\b/ })
+    await expect(child).toBeHidden()
+    await root.focus()
+    await root.press('Enter')
+    await child.click()
+    await expect(tree.getByText('203.0.113.42/24', { exact: true })).toBeVisible()
+    await root.click()
+    await expect(tree.getByText('203.0.113.42/24', { exact: true })).toBeHidden()
+    await expect(page).toHaveURL(/\/config\?range=1h&scoutTheme=light$/)
+  } finally {
+    await context.close()
+  }
+})
+
+test('live configuration refresh keeps the same branches expanded when roots move', async ({ page }) => {
+  let send
+  const patch = new Promise(resolve => { send = resolve })
+  await page.route('**/config', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()).replace('<body>', '<body data-live="true">') })
+  })
+  await page.route('**/events?**', async route => {
+    await route.fulfill({ contentType: 'text/event-stream', body: `event: patch\ndata: ${JSON.stringify({ html: await patch })}\n\n` })
+  })
+  await page.goto('/config', { waitUntil: 'domcontentloaded' })
+  const tree = page.getByRole('region', { name: 'Saved configuration tree' })
+  await tree.locator('summary').filter({ hasText: /^interfaces\b/ }).click()
+  await tree.locator('summary').filter({ hasText: /^ethernet eth0\b/ }).click()
+  send(await page.locator('#main').evaluate(main => {
+    const next = main.cloneNode(true)
+    next.querySelectorAll('details').forEach(branch => { branch.open = false })
+    const root = next.querySelector('.config-tree')
+    root.prepend(root.lastElementChild)
+    next.querySelector('#config-tree-title').append(' · refreshed')
+    return next.innerHTML
+  }))
+  const updated = page.getByRole('region', { name: 'Saved configuration tree · refreshed' })
+  await expect(updated.getByText('203.0.113.42/24', { exact: true })).toBeVisible()
+  await expect(updated.getByText('demo-router', { exact: true })).toBeHidden()
+  await expect(updated.locator('summary').filter({ hasText: /^ethernet eth0\b/ })).toBeFocused()
+})
+
+test('find a configuration node by nested path or value without losing the open tree', async ({ page }) => {
+  await page.goto('/config')
+  const tree = page.getByRole('region', { name: 'Saved configuration tree' })
+  const iface = tree.locator('details[data-config-path="interfaces"]')
+  await iface.locator(':scope > summary').click()
+  const search = tree.getByRole('searchbox', { name: 'Find a node' })
+  await expect(search).toBeVisible()
+  await search.fill('ETH0 203.0.113.42')
+  await expect(tree.getByText('203.0.113.42/24', { exact: true })).toBeVisible()
+  await expect(tree.locator('[data-config-path="interfaces ethernet eth3"]')).toBeHidden()
+  await search.fill('no-such-object')
+  await expect(tree.getByRole('status')).toContainText('No matching nodes')
+  await search.fill('dhcp-server')
+  await expect(tree.getByText('shared-network-name LAN', { exact: true })).toBeVisible()
+  await tree.getByRole('button', { name: 'Clear search' }).click()
+  await expect(iface).toHaveAttribute('open', '')
+  await expect(tree.getByText('203.0.113.42/24', { exact: true })).toBeHidden()
+  await expect(tree.locator('[data-config-path="service"]')).not.toHaveAttribute('open', '')
+  await expect(page).toHaveURL(/\/config$/)
+})
+
+test('second configuration tab lists and copies all set commands grouped by root', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/config')
+  await page.getByRole('navigation', { name: 'Section views' }).getByRole('link').nth(1).click()
+  const block = page.locator('#config-set-commands')
+  await expect(block).toBeVisible()
+  await expect(block).toHaveCSS('font-family', /IBM Plex Mono/)
+  const listing = await block.textContent()
+  const groups = listing.trim().split('\n\n').map(section => section.split('\n'))
+  expect(groups.map(group => group[0].split(' ')[1])).toEqual(['interfaces', 'firewall', 'protocols', 'qos', 'service', 'system'])
+  for (const group of groups) expect(new Set(group.map(line => line.split(' ')[1])).size).toBe(1)
+  expect(listing).toContain("set interfaces ethernet eth3 description 'Lab'")
+  expect(listing).toContain('set service dhcp-server shared-network-name LAN')
+  await expect(page.getByRole('heading', { name: 'Records' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Copy set commands' }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(listing)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('rail places lenses before operational sections and opens the selected section', async ({ page }) => {
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
-  await expect(rail.locator('> a').locator('.nav-label')).toHaveText(
-    ['Overview', 'WAN', 'Hosts', 'Log', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'Settings'])
-  await expect(rail.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
-  await expect(rail.getByRole('link', { name: 'WireGuard' })).toHaveCount(0)
+  await expect(rail.locator('> a, > .nav-dock > a').locator('.nav-label')).toHaveText(
+    ['overview', 'wan', 'hosts', 'log', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
+  await expect(rail.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
+  await expect(rail.getByRole('link', { name: 'wireguard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
 
   await page.goto('/vpn/wireguard')
-  await expect(rail.getByRole('link', { name: 'WireGuard', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(rail.getByRole('link', { name: 'Routing' })).toHaveCount(0)
+  await expect(rail.getByRole('link', { name: 'wireguard', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(rail.getByRole('link', { name: 'routing' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Health & Alerts' })).toHaveCount(0)
+})
+
+test('system navigation separates conntrack and nat and uses lowercase labels', async ({ page }) => {
+  await page.goto('/system')
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  const labels = await rail.locator('.nav-label').allTextContents()
+  expect(labels.every(label => label === label.toLowerCase())).toBe(true)
+  await expect(rail.getByRole('link', { name: 'conntrack', exact: true })).toHaveAttribute('href', '/conntrack')
+  await expect(rail.getByRole('link', { name: 'nat', exact: true })).toHaveAttribute('href', '/nat')
+  await rail.getByRole('link', { name: 'conntrack', exact: true }).click()
+  await expect(page).toHaveURL(/\/conntrack$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'conntrack', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: 'NAT', exact: true })).toHaveCount(0)
+  await page.goto('/system')
+  await rail.getByRole('link', { name: 'nat', exact: true }).click()
+  await expect(page).toHaveURL(/\/nat$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'nat', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: 'Translation', exact: true })).toBeVisible()
+  await expect(page.getByText('203.0.113.42:52646')).toBeVisible()
+})
+
+const railGeometry = async page => {
+  await page.evaluate(() => document.fonts.ready)
+  return page.locator('.rail').evaluate(rail => {
+    const rect = rail.getBoundingClientRect()
+    const inner = rect.right - parseFloat(getComputedStyle(rail).borderRightWidth)
+    const textRight = element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getBoundingClientRect().right
+    }
+    const links = [...rail.querySelectorAll('nav a')].filter(link => !link.closest('.nav-sub'))
+    const labelOf = link => link.querySelector('.nav-label')
+    return {
+      width: rect.width, bottom: rect.bottom, inner,
+      header: rail.querySelector('.rail-header').getBoundingClientRect().height,
+      byLabel: Object.fromEntries(links.map(link => [labelOf(link).textContent, link.getBoundingClientRect()])),
+      iconGap: links[0].querySelector('.nav-icon').getBoundingClientRect().left - rect.left,
+      wordGap: inner - Math.max(...links.map(link => textRight(labelOf(link)))),
+      iconLefts: links.map(link => link.querySelector('.nav-icon').getBoundingClientRect().left),
+      overflowX: rail.scrollWidth - rail.clientWidth,
+      subRights: [...rail.querySelectorAll('.nav-sub .nav-label')].map(textRight),
+    }
+  })
+}
+
+test('rail docks Configuration above Settings in the bottom corner like an activity bar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  for (const route of ['/', '/settings', '/ai-diagnostics', '/tree?node=interfaces', '/config']) {
+    await page.goto(route)
+    const { byLabel: at, bottom } = await railGeometry(page)
+    expect(Math.abs(at.settings.bottom - bottom), route).toBeLessThanOrEqual(1)
+    expect(Math.abs(at.configuration.bottom - at.settings.top), route).toBeLessThanOrEqual(1)
+    expect(at.overview.top, route).toBeLessThan(120)
+    expect(at.system.bottom + 40, route).toBeLessThan(at.configuration.top)
+  }
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click()
+  const collapsed = await railGeometry(page)
+  expect(collapsed.width).toBe(64)
+  expect(Math.abs(collapsed.byLabel.settings.bottom - collapsed.bottom)).toBeLessThanOrEqual(1)
+})
+
+test('rail is as narrow as its widest word allows, with equal gaps beside icon and word', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/')
+  const home = await railGeometry(page)
+  expect(home.width).toBeLessThan(200)
+  expect(new Set(home.iconLefts).size).toBe(1)
+  // The bold current Configuration label is the only state that is allowed to widen the rail.
+  for (const route of ['/', '/tree?node=interfaces', '/tree?node=interfaces%20ethernet%20eth0', '/system', '/settings', '/config']) {
+    await page.goto(route)
+    const at = await railGeometry(page)
+    expect(Math.abs(at.wordGap - at.iconGap), route).toBeLessThanOrEqual(1)
+    expect(at.overflowX, route).toBeLessThanOrEqual(0)
+    if (route !== '/config') expect(at.width, route).toBeCloseTo(home.width, 1)
+    for (const right of at.subRights) expect(right, route).toBeLessThanOrEqual(at.inner - at.iconGap + 0.5)
+  }
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click()
+  expect((await railGeometry(page)).iconLefts).toEqual(home.iconLefts)
+})
+
+test('rail keeps the docked pair visible while the top cluster scrolls on short windows', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/tree?node=interfaces')
+  const tall = await railGeometry(page)
+  await page.setViewportSize({ width: 1280, height: 420 })
+  const before = await railGeometry(page)
+  expect(before.header).toBe(tall.header)
+  expect(before.byLabel.settings.bottom).toBeLessThanOrEqual(420)
+  expect(Math.abs(before.byLabel.configuration.bottom - before.byLabel.settings.top)).toBeLessThanOrEqual(1)
+  await page.locator('.rail nav').evaluate(nav => { nav.scrollTop = nav.scrollHeight })
+  const after = await railGeometry(page)
+  expect(after.byLabel.settings.bottom).toBeLessThanOrEqual(420)
+  expect(after.byLabel.system.bottom).toBeLessThanOrEqual(after.byLabel.configuration.top + 1)
+})
+
+test('Settings links to AI Diagnostics and stays highlighted there', async ({ page }) => {
+  await page.goto('/settings')
+  const cards = page.getByRole('main').locator('section.card')
+  const [prefs, tools] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
+  expect(tools.y - (prefs.y + prefs.height)).toBeGreaterThanOrEqual(12)
+  await page.getByRole('main').getByRole('link', { name: 'ai diagnostics' }).click()
+  await expect(page).toHaveURL(/\/ai-diagnostics/)
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(rail.getByRole('link', { name: 'settings', exact: true })).toHaveClass(/nav-section-active/)
 })
 
 test('interfaces support filter, detail tabs, data ranges, and copy', async ({ page, context }) => {

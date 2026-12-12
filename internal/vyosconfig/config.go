@@ -188,7 +188,7 @@ func Parse(text string) *Node {
 	return root
 }
 
-// Flatten turns a redacted config AST into canonical VyOS `set ...` commands.
+// Flatten returns canonical set commands and a copyable block spaced by configuration root.
 func Flatten(root *Node) ([]SetLine, string) {
 	if root == nil {
 		return nil, ""
@@ -221,11 +221,17 @@ func Flatten(root *Node) ([]SetLine, string) {
 	}
 	walk(root, nil)
 	var b strings.Builder
+	var lastRoot string
 	for i, l := range lines {
+		rootName, _, _ := strings.Cut(l.Path, " ")
 		if i > 0 {
 			b.WriteByte('\n')
+			if rootName != lastRoot {
+				b.WriteByte('\n')
+			}
 		}
 		b.WriteString(l.Command)
+		lastRoot = rootName
 	}
 	return lines, b.String()
 }

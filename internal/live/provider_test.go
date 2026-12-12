@@ -30,6 +30,46 @@ import (
 	"github.com/mihakralj/vyview/internal/system"
 )
 
+func TestConntrackAndNATViewsAreSeparate(t *testing.T) {
+	snapshot := probe.ConntrackSnapshot{
+		Total:    2,
+		NATCount: 1,
+		Flows: []probe.ConntrackFlow{
+			{Protocol: "TCP", State: "ESTABLISHED", Src: "192.0.2.20:52646", Dst: "198.51.100.80:443", NAT: "SNAT → 203.0.113.42:52646", Path: "Hardware"},
+			{Protocol: "UDP", State: "ASSURED", Src: "192.0.2.12:50253", Dst: "198.51.100.53:53", Path: "Software"},
+		},
+	}
+
+	conntrack := conntrackView(snapshot, true)
+	if conntrack.Title != "conntrack" || len(conntrack.Sections[0].Records) != 2 {
+		t.Fatalf("unexpected conntrack view: %+v", conntrack)
+	}
+	for _, column := range conntrack.Sections[0].Columns {
+		if column == "NAT" {
+			t.Fatal("conntrack view still includes a NAT column")
+		}
+	}
+
+	nat := natView(snapshot)
+	if nat.Title != "nat" || len(nat.Sections[0].Records) != 1 {
+		t.Fatalf("unexpected NAT view: %+v", nat)
+	}
+	record := nat.Sections[0].Records[0]
+	if record.Name != "SNAT" || record.Values[4] != "203.0.113.42:52646" {
+		t.Fatalf("translation details missing from NAT view: %+v", record)
+	}
+}
+
+func TestMetaHidesConntrackAndNATWithoutSource(t *testing.T) {
+	p := NewProvider(ring.NewStore(10))
+	meta := p.Meta(context.Background())
+	for _, path := range []string{"/conntrack", "/nat"} {
+		if !meta.HiddenPaths[path] {
+			t.Errorf("%s is visible without a connection-tracking source", path)
+		}
+	}
+}
+
 func TestDiagnosticContextMinimizesAndOmitsUnavailableEvidence(t *testing.T) {
 	store := ring.NewStore(10)
 	p := NewProvider(store)
@@ -599,7 +639,8 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		forbid []string
 	}{
 		{"/config", []string{"Saved configuration tree", "[REDACTED]", "/interfaces/eth0"}, []string{"NEW-SECRET", "OLD-SECRET"}},
-		{"/config?tab=set", []string{"set interfaces ethernet eth0 description", "[REDACTED]"}, []string{"NEW-SECRET"}},
+		{"/config?node=system+login", []string{`data-config-path="system login user vyos"`, "[REDACTED]"}, []string{"NEW-SECRET", `data-config-path="interfaces"`}},
+		{"/config?tab=set", []string{"set interfaces ethernet eth0 description", "\n\nset system login user vyos authentication encrypted-password", "[REDACTED]"}, []string{"NEW-SECRET", `id="records-title"`}},
 		{"/config?tab=diff", []string{"Old", "New", "•••••• (changed)"}, []string{"NEW-SECRET", "OLD-SECRET"}},
 		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},
 		{"/logs", []string{"kea-dhcp4", "Pool warning", "Journal entries per bucket"}, nil},

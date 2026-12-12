@@ -2,6 +2,8 @@
 
 > **Primary Question:** *"Is the router hardware — CPU, memory, thermals, flash endurance, boot images, and vyview itself — healthy?"* · **Route:** `/system`
 
+The system section may also expose separate `conntrack` and `nat` links when the conntrack source is available. The first shows tracked flows and their offload path; the second shows observed SNAT/DNAT translations only.
+
 ---
 
 ## Layout & Key Views

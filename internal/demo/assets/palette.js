@@ -10,7 +10,6 @@
   const stateLink = (path, node) => {
     const url = new URL(searchLink.href)
     url.pathname = path
-    url.searchParams.delete('mode')
     url.searchParams.delete('node')
     if (node) url.searchParams.set('node', node)
     return url.pathname + url.search
@@ -125,25 +124,20 @@
       for (const r of results.slice(0, 80)) item(Object.assign(make('a', r.Title), { href: r.Href }), r.Context)
     }
     const configAction = (verb, tokens) => {
-      const switcher = document.querySelector('.mode-switch')
-      const cfg = switcher?.querySelector('a[href^="/config"]')
-      const current = new URL(cfg?.href || location.href).searchParams.get('node') || ''
+      const selected = new URL(searchLink.href).searchParams.get('node')
+      const current = selected && Object.hasOwn(model.branches, selected) ? selected : ''
       let node = current
-      let configuring = location.pathname === '/config' || (location.pathname === '/search' && new URL(location.href).searchParams.get('mode') === 'configure')
       if (verb === 'edit') {
         const path = tokens.join(' ')
         if (Object.hasOwn(model.branches, path)) node = path
         else if (current && Object.hasOwn(model.branches, current + ' ' + path)) node = current + ' ' + path
         else { reset('That path is not a configured branch.'); return }
-        configuring = true
       } else {
         if (tokens.length) { reset('Use the navigation command without arguments.'); return }
-        if (verb === 'configure') configuring = true
-        if (verb === 'exit') configuring = false
         if (verb === 'top') node = ''
         if (verb === 'up') node = Object.hasOwn(model.branches, current) ? model.branches[current] : ''
       }
-      location.assign(stateLink(configuring ? '/config' : '/tree', node))
+      location.assign(stateLink(verb === 'exit' ? '/tree' : '/config', node))
     }
     const table = async (href, stages, ticket) => {
       const parsed = stages.map(stage => {

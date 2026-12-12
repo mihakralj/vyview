@@ -28,7 +28,7 @@ func main() {
 	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
 	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
-	authMode := flag.String("auth", "off", "authentication mode in live mode: off, vyos (VyOS OS login + trusted-proxy mTLS), or mtls")
+	authMode := flag.String("auth", "vyos", "authentication mode in live mode: vyos (VyOS OS login + trusted-proxy mTLS), mtls, or off")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
 	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
@@ -52,9 +52,11 @@ func main() {
 		if err != nil {
 			log.Fatalf("invalid listen address: %v", err)
 		}
-		if !*allowLAN {
-			ip := net.ParseIP(host)
-			if ip == nil || !ip.IsLoopback() {
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			if *mode == "live" && *authMode == "vyos" {
+				log.Fatal("VyOS password login requires an HTTPS reverse proxy with -unix, or a loopback listener")
+			}
+			if !*allowLAN {
 				log.Fatal("server must listen on a loopback IP address (pass -allow-lan or -unix)")
 			}
 		}

@@ -60,9 +60,9 @@ func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview,
 }
 
 type ConfigNode struct {
-	Name, Value, Href string
-	Redacted          bool
-	Children          []ConfigNode
+	Name, Value, Href, Path string
+	Redacted, Block         bool
+	Children                []ConfigNode
 }
 
 type SplitMeter struct {
@@ -92,7 +92,7 @@ type Page struct {
 	ZonePolicies                     []ZonePolicy
 	PhysicalPorts                    []PhysicalPort
 	ConfigTree                       []ConfigNode
-	SetBlock                         string
+	SetBlock, SnapshotJSON           string
 	ResourceCharts                   []Series
 }
 
@@ -208,7 +208,7 @@ type NavSection struct {
 	Current           bool // the displayed page belongs to this section
 	Primary           bool // the displayed page is the section's own link target
 	Open              bool
-	Footer            bool
+	Dock              bool // pinned to the bottom corner of the rail, below the scrolling sections
 	TreeRoot          bool
 	Items             []NavItem
 }
@@ -227,9 +227,8 @@ type Shell struct {
 	Rail                              []NavSection
 	Mobile                            []NavItem
 	SearchURL, Home                   string
-	TreeURL, ConfigureURL, OperateURL string
-	Node, ParentURL                   string
-	Configuring, MissingNode          bool
+	Node, ParentURL, SavedConfigURL   string
+	MissingNode                       bool
 	ConfigUnavailable                 bool
 	Tools, Branches, Views            []NavItem
 }
@@ -267,7 +266,7 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 var destinations = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-ethernet"},
 	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
-	{"/conntrack", "Conntrack & NAT", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
+	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
 	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {"/system", "System", "icon-router"},
 	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
 	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
@@ -315,6 +314,7 @@ type PageView struct {
 	Selected                       *Record
 	Related, Close                 string
 	Options                        []NavItem
+	ToolLinks                      []NavItem
 	Chart                          *SeriesView
 	Heatmap                        *HeatmapView
 	Visual                         []VisualMark
@@ -334,6 +334,7 @@ type PageView struct {
 	EvidencePanels                 []EvidencePanelView
 	ZoneFilter, ZoneFilterLabel    string
 	ClearZone                      string
+	AllSetURL                      string
 	PhysicalPorts                  []PhysicalPort
 	ViewMode                       string
 	ViewModeLinks                  []NavItem
@@ -416,6 +417,9 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.Tabs[0].Current = true
 	}
 	v.Columns = selectedTab.Columns
+	if page.Path == "/config" && v.TabID == "set" && shared.Node != "" {
+		v.AllSetURL = viewURLMode(shared.Live, page.Path, scenario, rangeID, "tab", "set", "scoutTheme", theme)
+	}
 	var filteredRules []string
 	if page.Path == "/firewall" && v.TabID == "chains" && query.Get("zone") != "" {
 		v.ZoneFilter = query.Get("zone")
@@ -611,6 +615,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		return 0
 	})
 	if page.Path == "/settings" {
+		for _, tool := range shared.Tools {
+			if tool.Title == "ai diagnostics" {
+				v.ToolLinks = append(v.ToolLinks, tool)
+			}
+		}
 		for _, option := range []struct{ label, value string }{{"Dark theme", "dark"}, {"Light theme", "light"}, {"System theme", "system"}} {
 			v.Options = append(v.Options, NavItem{Title: option.label,
 				Href: viewURL(page.Path, scenario, rangeID, "scoutTheme", option.value), Current: theme == option.value || (theme == "" && option.value == "dark")})

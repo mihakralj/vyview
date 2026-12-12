@@ -1,12 +1,16 @@
 # Configuration
 
-> **Primary Question:** *"What configuration was saved, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Navigation:** Read-only `Configure` mode over the selected VyOS tree path · **Preview routes:** `/config`, `/config?node=…`, `/config?tab=history`
+> **Primary Question:** *"What configuration was saved, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Navigation:** `Configuration` in the rail, or `More › Configuration` on mobile · **Preview routes:** `/config`, `/config?node=…`, `/config?tab=history`
 
 ---
 
 ## Layout & Key Views
 
-Server-redacted configuration inspector (config-as-code, strictly read-only in the web GUI; the selected tree path is shared with Operate mode; writes go via VyOS CLI or the separately governed opt-in MCP `commit-confirm` workflow):
+Configuration opens on the server-redacted saved tree. Branches start collapsed. Click a node name, or focus it and press Enter or Space, to disclose its children in place. Leaf values are text, not editing controls. Expanding a branch works without JavaScript and never sends a router command.
+
+**Find a node** matches words in a path or a displayed value without regard to case. It reveals matching nodes with their ancestors; clearing the search restores the branches that were open before. The search stays in the browser. Disclosure works without the search enhancement.
+
+The second tab, **Set commands**, lists every command in the saved snapshot in IBM Plex Mono, preserving source order and inserting a blank line between top-level sections. Copy uses that same redacted text. A scoped link lists only its branch and offers **All set commands** to return to the complete listing.
 
 - **Collapsible Config Tree:** Real expandable/collapsible hierarchical tree matching `show configuration` (never a flat "Records" table), where live entity nodes link straight to their operational status pages (e.g., `interfaces ethernet eth0` → `Interfaces › eth0`).
 - **Set Commands (`Config as Code`):** Renders the full `set`-command list as **one copyable code block** (never one table row per command) with search/subtree filtering, JSON export tab, offline explain metadata, and **multi-vendor CLI cheat sheets** displaying equivalent commands for Juniper, Cisco, FortiGate, MikroTik, Hirschmann, and Siemens SCALANCE alongside VyOS.

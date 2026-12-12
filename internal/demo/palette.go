@@ -68,7 +68,7 @@ func newSearchView(ctx context.Context, p Provider, shell Shell, meta ShellMeta,
 			visit(child, key)
 		}
 	}
-	visit(configFor(meta), "")
+	visit(configFor(meta, shell.Scenario), "")
 	available := map[string]bool{"/": true, "/settings": true, "/ai-diagnostics": true}
 	for path, hidden := range meta.HiddenPaths {
 		available[path] = !hidden
@@ -125,7 +125,8 @@ type viewCommand struct {
 // A mapping exists only at the intersection of installed documentation, a
 // known read-only route, and actual section evidence. Never use a typed URL.
 func viewCommands(page Page, section Section, cli opmode.Catalog) []viewCommand {
-	if len(section.Records) == 0 && !(section.ID == "tree" && len(page.ConfigTree) > 0) && page.Series[section.ID] == nil {
+	configContent := section.ID == "tree" && len(page.ConfigTree) > 0 || section.ID == "set" && page.SetBlock != ""
+	if len(section.Records) == 0 && !configContent && page.Series[section.ID] == nil {
 		return nil
 	}
 	var out []viewCommand

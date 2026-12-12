@@ -32,7 +32,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.locator('#chart-description')).toHaveText(/Peak receive 630/)
     await expect(page.locator('.chart-rx')).toHaveAttribute('d', selectedPath)
     if (viewport.width < 640) {
-      await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'WAN' }).click()
+      await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'wan' }).click()
       await expect(page).toHaveURL(/\/internet/)
     }
   })
@@ -61,6 +61,6 @@ test('keyboard skip link and mobile navigation work', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/#main$/)
   await page.setViewportSize({ width: 390, height: 800 })
-  await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'WAN' }).click()
+  await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'wan' }).click()
   await expect(page).toHaveURL(/\/internet/)
 })

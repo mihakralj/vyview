@@ -100,12 +100,12 @@ vyview embeds **IBM Plex Sans** (1.3.6) and **IBM Plex Mono** (2.5.0) locally as
 
 | Role | Font Family | Size / Line-Height | Weight & Style |
 | --- | --- | --- | --- |
-| Page title | IBM Plex Sans / `system-ui` | `22 / 28 px` | `700` |
-| Card / section title | IBM Plex Sans | `14 / 20 px` | `600` |
-| Body | IBM Plex Sans | `14 / 20 px` (`12 / 16 px` compact) | `400` |
+| Page title | IBM Plex Sans / `system-ui` | `26 / 34 px` | `700` |
+| Card / section title | IBM Plex Sans | `18 / 25 px` | `700` |
+| Body | IBM Plex Sans | `16 / 24 px` (`14 / 21 px` for tables and secondary text) | `400` |
 | KPI value | IBM Plex Sans | `22–28 px` (`40 px` wall/kiosk) | `600`–`700`, `tabular-nums` |
-| Caption / metadata | IBM Plex Sans | `11 / 14 px` | `400`–`500` |
-| Identifiers, IPs, CLI, counters | IBM Plex Mono / `ui-monospace` | `12 / 18 px` | `400`–`500`, `tabular-nums` |
+| Caption / metadata | IBM Plex Sans | `13 px` for navigation and reading surfaces | `400`–`600` |
+| Configuration paths, values and commands | IBM Plex Mono / `ui-monospace` | `15 / 24 px` | `400` for values and commands, `700` for branches |
 
 ---
 

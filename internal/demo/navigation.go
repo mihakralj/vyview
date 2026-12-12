@@ -61,12 +61,15 @@ var lenses = []Destination{
 // These map existing operational views, not the inventory of configuration roots.
 var rootPages = map[string][]string{
 	"interfaces": {"/interfaces", "/vpn/wireguard", "/topology"},
-	"system":     {"/system", "/conntrack", "/dataplane"},
+	"system":     {"/system", "/conntrack", "/nat", "/dataplane"},
 	"firewall":   {"/firewall"}, "protocols": {"/routing"}, "service": {"/services"}, "qos": {"/qos"},
 }
 
-func configFor(meta ShellMeta) *vyosconfig.Node {
+func configFor(meta ShellMeta, scenario string) *vyosconfig.Node {
 	if !meta.Live && meta.Config == nil {
+		if scenario == "unavailable" {
+			return nil
+		}
 		return fixtureTree
 	}
 	return meta.Config
@@ -140,8 +143,8 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 	link := func(route string, pairs ...string) string {
 		return viewURLMode(meta.Live, route, s.Scenario, s.RangeID, append(pairs, "scoutTheme", s.Theme)...)
 	}
-	root := configFor(meta)
-	s.ConfigUnavailable = meta.Live && root == nil
+	root := configFor(meta, s.Scenario)
+	s.ConfigUnavailable = root == nil
 	wanted := meta.SelectedNode
 	if wanted == "" {
 		wanted = inferredNode(route, root)
@@ -159,32 +162,22 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 	if route != "/config" && node == "" && roots[wanted] {
 		node, selected = wanted, nil
 	}
-	s.Configuring = route == "/config"
 	s.MissingNode = meta.SelectedNode != "" && node != meta.SelectedNode
 	s.Node = node
-	browse := "/tree"
-	if s.Configuring {
-		browse = "/config"
+	s.ParentURL = link("/tree", "node", parent)
+	if route == "/config" {
+		s.ParentURL = link("/config", "node", parent)
 	}
-	s.TreeURL, s.ParentURL = link("/tree"), link(browse, "node", parent)
-	s.OperateURL, s.ConfigureURL = link("/tree", "node", node), link("/config", "node", node)
-	if s.Configuring {
-		s.SearchURL = link("/search", "node", node, "mode", "configure")
-	} else {
-		s.SearchURL = link("/search", "node", node)
-	}
-	// A runtime-only root has no saved configuration; don't invent a matching node.
-	if selected == nil && node != "" {
-		s.ConfigureURL = link("/config")
+	s.SearchURL = link("/search", "node", node)
+	if selected != nil && node != "" {
+		s.SavedConfigURL = link("/config", "node", node)
 	}
 	for _, lens := range lenses {
-		item := NavItem{Title: lens.Title, Icon: lens.Icon, Href: link(lens.Path), Current: route == lens.Path}
+		item := NavItem{Title: strings.ToLower(lens.Title), Icon: lens.Icon, Href: link(lens.Path), Current: route == lens.Path}
 		s.Mobile = append(s.Mobile, item)
-		if !s.Configuring {
-			s.Rail = append(s.Rail, NavSection{Title: item.Title, Icon: item.Icon, Href: item.Href, Primary: item.Current})
-		}
+		s.Rail = append(s.Rail, NavSection{Title: item.Title, Icon: item.Icon, Href: item.Href, Primary: item.Current})
 	}
-	s.Mobile = append(s.Mobile, NavItem{Title: "Tree", Href: s.TreeURL, Current: route == "/tree" || s.Configuring})
+	s.Mobile = append(s.Mobile, NavItem{Title: "more", Href: link("/tree"), Current: route == "/tree" || route == "/config"})
 	items := make(map[string]Destination)
 	for _, d := range destinations {
 		if !meta.HiddenPaths[d.Path] {
@@ -197,12 +190,8 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		_, cfgNode, _ := resolveBranch(root, name)
-		if s.Configuring && cfgNode == "" {
-			continue
-		}
 		icon := "icon-configuration"
-		entry := NavSection{Title: name, Href: link(browse, "node", name), TreeRoot: true}
+		entry := NavSection{Title: strings.ToLower(name), Href: link("/tree", "node", name), TreeRoot: true}
 		var views []NavItem
 		for _, p := range rootPages[name] {
 			if d, ok := items[p]; ok {
@@ -210,19 +199,19 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 					icon = d.Icon
 				}
 				viewHref := link(p)
-				if strings.HasPrefix(node, name+" ") {
+				if route != "/config" && strings.HasPrefix(node, name+" ") {
 					viewHref = link(p, "node", node)
 				}
-				views = append(views, NavItem{Title: d.Title, Href: viewHref, Current: route == p})
+				views = append(views, NavItem{Title: strings.ToLower(d.Title), Href: viewHref, Current: route == p})
 			}
 		}
 		entry.Icon = icon
-		entry.Current = node == name || strings.HasPrefix(node, name+" ")
+		entry.Current = route != "/config" && (node == name || strings.HasPrefix(node, name+" "))
 		entry.Open = entry.Current
-		entry.Primary = entry.Current && node == name && route == browse
+		entry.Primary = entry.Current && node == name && route == "/tree"
 		if entry.Open {
 			for _, child := range branchChildren(selected) {
-				item := NavItem{Title: child.Name, Href: link(browse, "node", node+" "+child.Name)}
+				item := NavItem{Title: child.Name, Href: link("/tree", "node", node+" "+child.Name)}
 				s.Branches = append(s.Branches, item)
 			}
 			s.Views = views
@@ -235,60 +224,48 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 						ifName += "." + tokens[4]
 					}
 					if (!meta.Live || meta.Interfaces[ifName]) && path.Base(ifName) == ifName && ifName != "." && ifName != ".." {
-						s.Views = append([]NavItem{{Title: "Interface " + ifName, Href: link("/interfaces/" + url.PathEscape(ifName))}}, s.Views...)
+						s.Views = append([]NavItem{{Title: strings.ToLower("Interface " + ifName), Href: link("/interfaces/" + url.PathEscape(ifName))}}, s.Views...)
 					}
 				}
 			}
-			entry.Items = append(entry.Items, s.Branches...)
-			if !s.Configuring {
-				entry.Items = append(entry.Items, s.Views...)
-			}
+			entry.Items = s.Views
 		}
-		s.Rail = append(s.Rail, entry)
+		if len(views) > 0 {
+			s.Rail = append(s.Rail, entry)
+		}
 	}
-	for _, p := range []string{"/health", "/ai-diagnostics", "/search", "/settings"} {
+	s.Rail = append(s.Rail, NavSection{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", Dock: true})
+	for _, p := range []string{"/config", "/health", "/ai-diagnostics", "/search", "/settings"} {
 		if p == "/search" {
-			s.Tools = append(s.Tools, NavItem{Title: "Search", Href: s.SearchURL})
+			s.Tools = append(s.Tools, NavItem{Title: "search", Href: s.SearchURL})
 		} else if d, ok := items[p]; ok {
-			s.Tools = append(s.Tools, NavItem{Title: d.Title, Href: link(p), Current: route == p})
+			s.Tools = append(s.Tools, NavItem{Title: strings.ToLower(d.Title), Href: link(p), Current: route == p})
 		}
 	}
-	settings := NavSection{Title: "Settings", Href: link("/settings"), Icon: "icon-settings", Primary: route == "/settings", Footer: true}
-	if settings.Primary || route == "/ai-diagnostics" {
-		settings.Current, settings.Open = true, true
-		for _, t := range s.Tools {
-			if t.Title == "AI Diagnostics" {
-				settings.Items = append(settings.Items, t)
-			}
-		}
-	}
-	s.Rail = append(s.Rail, settings)
+	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Primary: route == "/settings", Current: route == "/ai-diagnostics", Dock: true})
 }
 
-type branchView struct {
-	Shell
-	Commands, SnapshotJSON string
-}
-
-func newBranchView(shell Shell, meta ShellMeta) (branchView, error) {
-	v := branchView{Shell: shell}
-	if !shell.Configuring || shell.Node == "" {
-		return v, nil
-	}
-	n, found, _ := resolveBranch(configFor(meta), shell.Node)
+func scopedConfigPage(shell Shell, meta ShellMeta) (Page, error) {
+	n, found, _ := resolveBranch(configFor(meta, shell.Scenario), shell.Node)
 	if n == nil || found != shell.Node {
-		return v, ErrNotFound
+		return Page{}, ErrNotFound
 	}
 	scoped := *n
 	scoped.Name = found
 	lines, commands := vyosconfig.Flatten(&vyosconfig.Node{Children: []*vyosconfig.Node{&scoped}})
-	v.Commands = commands
 	// Export only display-safe fields, never secret comparison tags or parser internals.
 	values := make(map[string][]string)
 	for _, line := range lines {
 		values[line.Path] = append(values[line.Path], line.Value)
 	}
 	raw, err := json.MarshalIndent(values, "", "  ")
-	v.SnapshotJSON = string(raw)
-	return v, err
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{
+		Path: "/config", Title: "Configuration", Description: "Saved configuration for the selected branch.",
+		Source: "Redacted saved configuration", ConfigTree: ConfigNodes(n.Children, found),
+		SetBlock: commands, SnapshotJSON: string(raw),
+		Sections: []Section{{ID: "tree", Title: "Tree"}, {ID: "set", Title: "Set commands"}},
+	}, nil
 }

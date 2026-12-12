@@ -1,30 +1,28 @@
-{{template "head" .Shell}}
+{{template "head" .}}
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
-  {{template "rail" .Shell}}
+  {{template "rail" .}}
   <div class="workspace">
-    {{template "topbar" .Shell}}
+    {{template "topbar" .}}
     <main id="main" class="content">
       <div class="page-heading"><div><h1>{{.Heading}}</h1>
-      <p>{{if .Configuring}}Inspect the saved snapshot. No changes can be applied here.{{else}}Browse by VyOS configuration path, then open the operational evidence.{{end}}</p></div></div>
+      <p>Browse operational evidence by VyOS path.</p></div></div>
       {{if .MissingNode}}<p class="alert" role="status">That path is no longer available. Showing the nearest available parent.</p>{{end}}
       {{if .Node}}
       <section class="card">
         <div class="card-heading"><h2><code>{{.Node}}</code></h2><a href="{{.ParentURL}}">Up one level</a></div>
         <div class="iface-toolbar"><button type="button" data-copy="{{.Node}}">Copy path</button>
-        <a href="{{if .Configuring}}{{.OperateURL}}{{else}}{{.ConfigureURL}}{{end}}">{{if .Configuring}}View in Operate{{else}}Inspect configuration{{end}}</a>
+        {{with .SavedConfigURL}}<a href="{{.}}">Inspect saved configuration</a>{{end}}
         <span data-copy-status aria-live="polite"></span></div>
         {{if .Branches}}<h3>Configured branches</h3><ul class="tree-index">{{range .Branches}}<li><a href="{{.Href}}"><code>{{.Title}}</code></a></li>{{end}}</ul>{{end}}
-        {{if not .Configuring}}{{if .Views}}<h3>Operational views</h3><ul class="tree-index">{{range .Views}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>{{else}}<p>No operational view is available for this path. Its saved configuration can still be inspected.</p>{{end}}{{end}}
+        {{if .Views}}<h3>Operational views</h3><ul class="tree-index">{{range .Views}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>{{else}}<p>No operational view is available for this path.</p>{{end}}
       </section>
-      {{if .Commands}}<section class="card"><div class="card-heading"><h2>Saved set commands</h2><button type="button" data-copy="{{.Commands}}">Copy set commands</button></div><pre class="config-block"><code>{{.Commands}}</code></pre><span data-copy-status aria-live="polite"></span>
-      <details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.SnapshotJSON}}</code></pre></details></section>{{end}}
       {{else}}
-      <section class="card"><h2>Available roots and tools</h2>{{template "tree-index" .Shell}}</section>
+      <section class="card"><h2>Available views and tools</h2>{{template "tree-index" .}}</section>
       {{end}}
       <footer>{{.Footer}}</footer>
     </main>
   </div>
 </div>
-{{template "mobile" .Shell}}
+{{template "mobile" .}}
 </body></html>

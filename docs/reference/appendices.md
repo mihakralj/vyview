@@ -14,12 +14,13 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 | --- | --- |
 | `/` | Overview (and `?kiosk=1`) |
 | `/internet` | WAN lens: scheduled probes and default-route link measurements. Dedicated `/internet/{subview}` paths for usage, outages, public IP and speed tests are targets. |
-| `/tree?node=…`, `/config?node=…` | Operate and inspect the same configured branch; Configure exposes only redacted saved data. |
+| `/tree?node=…`, `/config?node=…` | Operational views for a path, or its read-only saved configuration. `/config` opens the expandable tree at the root. |
 | `/health` | Health & Alerts + Read-Only Security Check (`?tab=security`) |
 | `/interfaces`, `/interfaces/{name}` | Interfaces 3-layer list & per-interface detail (`?tab=overview\|counters\|optics\|addresses\|queues\|config`) |
-| `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)*, `/conntrack` | Clients (All Devices, `new`, `top`, `usage`), client/OT asset detail, virtualized Conntrack & NAT table |
+| `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)* | Clients (All Devices, `new`, `top`, `usage`) and client/OT asset detail |
+| `/conntrack`, `/nat` | Separate connection-tracking flow and observed NAT-translation views; both are available only when the conntrack source is available |
 | `/routing`, `/routing/{subview}` | Routing summary, per-VRF RIB/FIB (`?vrf=`), static, BGP, OSPF, BFD, PBR |
-| `/firewall`, `/firewall/{subview}`, `/nat` | Zone policy matrix & rule table (`?zone=`), Firewall Security Check, groups, NAT/NAT66, flowtables |
+| `/firewall`, `/firewall/{subview}` | Zone policy matrix & rule table (`?zone=`), Firewall Security Check, groups, configured NAT/NAT66 sources, flowtables |
 | `/vpn`, `/vpn/{subview}` | WireGuard, IPsec, OpenVPN, optional Tailscale/ZeroTier |
 | `/qos`, `/qos/{policy}` | Ingress & egress CAKE/FQ-CoDel shapers & bufferbloat history |
 | `/topology` | Layered L2/L3 auto-drawn network map |

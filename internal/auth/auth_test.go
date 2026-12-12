@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
@@ -47,19 +48,14 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 
 	// 2. Fetch /login to obtain CSRF cookie + form token.
 	loginGet := httptest.NewRecorder()
-	protected.ServeHTTP(loginGet, httptest.NewRequest("GET", "/login?next=/interfaces", nil))
-	var csrfCookie *http.Cookie
-	for _, c := range loginGet.Result().Cookies() {
-		if c.Name == csrfCookieName {
-			csrfCookie = c
-		}
-	}
-	if csrfCookie == nil || csrfCookie.Value == "" {
+	protected.ServeHTTP(loginGet, httptest.NewRequest("GET", "https://router/login?next=/interfaces", nil))
+	csrfCookie := responseCookie(t, loginGet, csrfCookieName)
+	if csrfCookie.Value == "" {
 		t.Fatal("missing CSRF cookie on GET /login")
 	}
 
 	// 3. Valid POST /login with matching CSRF succeeds and sets Secure HttpOnly SameSite=Strict cookie.
-	form := url.Values{"username": {"vyos"}, "password": {"good-pass"}, "csrf": {csrfCookie.Value}, "next": {"/interfaces"}}
+	form := url.Values{"username": {"vyos"}, "password": {"good-pass"}, "csrf": {csrfCookie.Value}, "next": {"/interfaces"}, "remember": {"yes"}}
 	postReq := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	postReq.Header.Set("X-Forwarded-Proto", "https")
@@ -69,13 +65,8 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	if postRec.Code != http.StatusSeeOther || postRec.Header().Get("Location") != "/interfaces" {
 		t.Fatalf("expected redirect to /interfaces after login, got %d %q", postRec.Code, postRec.Header().Get("Location"))
 	}
-	var sessCookie *http.Cookie
-	for _, c := range postRec.Result().Cookies() {
-		if c.Name == sessionCookieName {
-			sessCookie = c
-		}
-	}
-	if sessCookie == nil || !sessCookie.HttpOnly || !sessCookie.Secure || sessCookie.SameSite != http.SameSiteStrictMode {
+	sessCookie := responseCookie(t, postRec, sessionCookieName)
+	if !sessCookie.HttpOnly || !sessCookie.Secure || sessCookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("session cookie missing security flags: %+v", sessCookie)
 	}
 
@@ -89,6 +80,9 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	}
 	_, sessCSRF, _ := strings.Cut(authedRec.Body.String(), "csrf=")
 
+	if sessCookie.MaxAge != int(absoluteTimeout.Seconds()) {
+		t.Fatal("session cookie must persist until the absolute session deadline")
+	}
 	for _, path := range []string{"/api/ai/models", "/api/ai/review"} {
 		for _, token := range []string{"", sessCSRF} {
 			req := httptest.NewRequest("POST", path, nil)
@@ -112,6 +106,13 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	}
 
 	// 5. Logout invalidates session.
+	badLogout := httptest.NewRequest("POST", "/logout", nil)
+	badLogout.AddCookie(sessCookie)
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, badLogout)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("logout without CSRF: got %d, want 403", rec.Code)
+	}
 	outForm := url.Values{"csrf": {sessCSRF}}
 	outReq := httptest.NewRequest("POST", "/logout", strings.NewReader(outForm.Encode()))
 	outReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -121,16 +122,29 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	if outRec.Code != http.StatusSeeOther {
 		t.Fatalf("expected logout redirect, got %d", outRec.Code)
 	}
+
 	afterOut := httptest.NewRecorder()
 	protected.ServeHTTP(afterOut, authedReq)
 	if afterOut.Code != http.StatusSeeOther {
 		t.Fatalf("expected revoked session to redirect, got %d", afterOut.Code)
 	}
 
+	// Clearing "Keep me signed in" must not leave a persistent browser cookie.
+	form.Del("remember")
+	shortReq := httptest.NewRequest("POST", "https://router/login", strings.NewReader(form.Encode()))
+	shortReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	shortReq.AddCookie(csrfCookie)
+	shortRec := httptest.NewRecorder()
+	protected.ServeHTTP(shortRec, shortReq)
+	shortCookie := responseCookie(t, shortRec, sessionCookieName)
+	if shortCookie.MaxAge != 0 || !shortCookie.Expires.IsZero() {
+		t.Fatal("expected a browser-session cookie when remembering is disabled")
+	}
+
 	// 6. Rate limiting triggers 429 after 5 failed attempts from same IP.
 	for i := 0; i < 6; i++ {
 		badForm := url.Values{"username": {"vyos"}, "password": {"wrong"}, "csrf": {csrfCookie.Value}}
-		req := httptest.NewRequest("POST", "/login", strings.NewReader(badForm.Encode()))
+		req := httptest.NewRequest("POST", "https://router/login", strings.NewReader(badForm.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("X-Forwarded-For", "192.168.1.99")
 		req.AddCookie(csrfCookie)
@@ -152,5 +166,64 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	protected.ServeHTTP(mtlsRec, mtlsReq)
 	if mtlsRec.Code != http.StatusOK || !strings.Contains(mtlsRec.Body.String(), "hello admin-laptop") {
 		t.Fatalf("expected mTLS pass-through, got %d %q", mtlsRec.Code, mtlsRec.Body.String())
+	}
+}
+
+func responseCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("missing %s cookie (status %d)", name, rec.Code)
+	return nil
+}
+
+func TestRememberedCookieCannotOutliveServerSession(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name      string
+		age, idle time.Duration
+	}{
+		{"idle", idleTimeout + time.Minute, idleTimeout + time.Minute},
+		{"absolute", absoluteTimeout + time.Minute, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := NewManager(Config{Mode: "vyos"})
+			mgr.sessions["remembered"] = &session{user: "operator", created: now.Add(-tc.age), lastSeen: now.Add(-tc.idle)}
+			req := httptest.NewRequest("GET", "/api/series", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "remembered"})
+			rec := httptest.NewRecorder()
+			mgr.Wrap(http.NotFoundHandler()).ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || len(mgr.sessions) != 0 {
+				t.Fatalf("expired session: got status %d and %d remaining sessions", rec.Code, len(mgr.sessions))
+			}
+		})
+	}
+}
+
+func TestCertificateOnlyModeDoesNotOfferPasswordLogin(t *testing.T) {
+	mgr := NewManager(Config{Mode: "mtls"})
+	h := mgr.Wrap(http.NotFoundHandler())
+	for method, want := range map[string]int{"GET": http.StatusUnauthorized, "POST": http.StatusMethodNotAllowed} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/login", nil))
+		if rec.Code != want || len(rec.Result().Cookies()) != 0 {
+			t.Errorf("%s /login in certificate-only mode: got %d with %d cookies", method, rec.Code, len(rec.Result().Cookies()))
+		}
+	}
+}
+
+func TestProxyPasswordLoginRequiresHTTPS(t *testing.T) {
+	h := NewManager(Config{Mode: "vyos", TrustProxy: true}).Wrap(http.NotFoundHandler())
+	for _, method := range []string{"GET", "POST"} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(method, "/login", nil)
+		r.Header.Set("X-Forwarded-Proto", "http")
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 || strings.Contains(rec.Body.String(), "<form") {
+			t.Errorf("%s /login through a plaintext proxy: expected 403 without cookies or a credential form, got %d", method, rec.Code)
+		}
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/clients"
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
@@ -186,6 +185,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	_, qos := p.loadQdiscsCached(ctx)
 	wg, wireguard := p.loadWGCached(ctx)
 	hidden["/conntrack"] = !conntrack
+	hidden["/nat"] = !conntrack
 	hidden["/qos"] = !qos
 	hidden["/vpn/wireguard"] = !wireguard || len(wg.Interfaces) == 0
 	var config *vyosconfig.Node
@@ -209,8 +209,6 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		Live:        true,
 		Hostname:    host,
 		Footer:      fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
-		User:        auth.UserFromContext(ctx),
-		LogoutCSRF:  auth.CSRFFromContext(ctx),
 		HiddenPaths: hidden,
 	}
 }
@@ -672,6 +670,12 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 			return demo.Page{}, demo.ErrNotFound
 		}
 		return p.conntrackPage(ctx), nil
+	case path == "/nat":
+		ct, ok := p.loadConntrackCached(ctx)
+		if !ok {
+			return demo.Page{}, demo.ErrNotFound
+		}
+		return natView(ct), nil
 	case path == "/qos":
 		if _, ok := p.loadQdiscsCached(ctx); !ok {
 			return demo.Page{}, demo.ErrNotFound
@@ -1733,7 +1737,7 @@ func (p *Provider) configPage() demo.Page {
 		return page
 	}
 
-	page.ConfigTree = convertConfigNodes(cfg.Root.Children, "")
+	page.ConfigTree = demo.ConfigNodes(cfg.Root.Children, "")
 	page.SetBlock = cfg.SetBlock
 
 	treeRecords := make([]demo.Record, 0, len(cfg.Lines))
@@ -1748,7 +1752,7 @@ func (p *Provider) configPage() demo.Page {
 			st = "Redacted"
 			val = vyosconfig.RedactedValue
 		}
-		rel := inferConfigLink(l.Path)
+		rel := demo.ConfigEvidencePath(l.Path)
 		id := fmt.Sprintf("cfg-%d", i)
 		treeRecords = append(treeRecords, demo.Record{
 			ID:      id,
@@ -1785,7 +1789,7 @@ func (p *Provider) configPage() demo.Page {
 			Name:    d.Path,
 			Status:  st,
 			Detail:  detail,
-			Related: inferConfigLink(d.Path),
+			Related: demo.ConfigEvidencePath(d.Path),
 			Values:  []string{d.Before, d.After},
 		})
 	}
@@ -1812,50 +1816,6 @@ func (p *Provider) configPage() demo.Page {
 	}
 	page.Sections[3].Records = histRecords
 	return page
-}
-
-func convertConfigNodes(nodes []*vyosconfig.Node, parentPath string) []demo.ConfigNode {
-	out := make([]demo.ConfigNode, 0, len(nodes))
-	for _, n := range nodes {
-		cur := n.Name
-		if parentPath != "" {
-			cur = parentPath + " " + n.Name
-		}
-		cn := demo.ConfigNode{
-			Name:     n.Name,
-			Value:    n.Value,
-			Redacted: n.Redacted,
-			Href:     inferConfigLink(cur),
-		}
-		if len(n.Children) > 0 {
-			cn.Children = convertConfigNodes(n.Children, cur)
-		}
-		out = append(out, cn)
-	}
-	return out
-}
-
-func inferConfigLink(cfgPath string) string {
-	fields := strings.Fields(cfgPath)
-	if len(fields) >= 3 && fields[0] == "interfaces" {
-		if len(fields) >= 5 && (fields[3] == "vif" || fields[3] == "vif-s") {
-			return "/interfaces/" + fields[2] + "." + fields[4]
-		}
-		return "/interfaces/" + fields[2]
-	}
-	if len(fields) >= 1 {
-		switch fields[0] {
-		case "firewall":
-			return "/firewall"
-		case "protocols":
-			return "/routing"
-		case "service":
-			return "/services"
-		case "system":
-			return "/system"
-		}
-	}
-	return ""
 }
 
 func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
@@ -2808,11 +2768,11 @@ func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
 func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	page := demo.Page{
 		Path:        "/conntrack",
-		Title:       "Conntrack & NAT",
-		Description: "Live kernel connection tracking table, NAT translations, and offload path.",
+		Title:       "conntrack",
+		Description: "Live kernel connection-tracking table and offload path.",
 		Source:      "/proc/net/nf_conntrack via vyview-probe",
 		Sections: []demo.Section{
-			{ID: "flows", Title: "Active flows", Columns: []string{"Protocol", "Source", "Destination", "NAT", "Path"}},
+			{ID: "flows", Title: "Active flows", Columns: []string{"Protocol", "Source", "Destination", "Path"}},
 		},
 	}
 	if !ok {
@@ -2829,14 +2789,9 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 			{Name: "Total flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
 			{Name: "Offloaded", Value: fmt.Sprintf("%.1f%%", offloadPct), Detail: fmt.Sprintf("%d HW · %d FT", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload), Status: "ok"},
 			{Name: "Software", Value: formatCount(uint64(ct.Software)), Detail: "kernel conntrack", Status: "ok"},
-			{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "SNAT / DNAT active", Status: "ok"},
 		},
 	}
 	for i, fl := range ct.Flows {
-		natStr := fl.NAT
-		if natStr == "" {
-			natStr = "—"
-		}
 		det := fmt.Sprintf("%s %s %s → %s (reply %s → %s, TTL %ds, path %s).",
 			fl.Family, fl.Protocol, fl.Src, fl.Dst, fl.ReplySrc, fl.ReplyDst, fl.Timeout, fl.Path)
 		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
@@ -2845,7 +2800,39 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 			Status:  fl.Path,
 			Detail:  det,
 			Related: "/dataplane",
-			Values:  []string{fl.Protocol, fl.Src, fl.Dst, natStr, fl.Path},
+			Values:  []string{fl.Protocol, fl.Src, fl.Dst, fl.Path},
+		})
+	}
+	return page
+}
+
+func natView(ct probe.ConntrackSnapshot) demo.Page {
+	page := demo.Page{
+		Path:        "/nat",
+		Title:       "nat",
+		Description: "SNAT and DNAT translations observed in live connection-tracking entries.",
+		Source:      "/proc/net/nf_conntrack via vyview-probe",
+		Summaries: map[string][]demo.KPI{
+			"translations": {
+				{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "observed in the full conntrack table", Status: "ok"},
+			},
+		},
+		Sections: []demo.Section{
+			{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}},
+		},
+	}
+	for i, fl := range ct.Flows {
+		if fl.NAT == "" {
+			continue
+		}
+		kind, translated, _ := strings.Cut(fl.NAT, " → ")
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID:      fmt.Sprintf("nat-%d", i),
+			Name:    kind,
+			Status:  fl.State,
+			Detail:  fmt.Sprintf("%s observed from %s to %s, translating to %s.", kind, fl.Src, fl.Dst, translated),
+			Related: "/conntrack",
+			Values:  []string{kind, fl.Protocol, fl.Src, fl.Dst, translated, fl.Path},
 		})
 	}
 	return page

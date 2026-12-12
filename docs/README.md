@@ -47,7 +47,7 @@ The router UI uses the active icon build contract in the [Design System](ui/desi
 
 | Document | Scope |
 | --- | --- |
-| [Information Architecture](ui/information-architecture.md) | Four cross-tree lenses, capability-aware VyOS configuration tree, read-only Configure mode, CLI-shaped palette, and URL/state contract. |
+| [Information Architecture](ui/information-architecture.md) | Four cross-tree lenses, operational views, a single Configuration destination with a saved tree, CLI palette, and URL/state contract. |
 | [Design System](ui/design-system.md) | Carbon-aligned color tokens and SVG icons, local IBM Plex typography, protanopia accessibility, chart craft, flat square geometry, tables, units, and WCAG 2.2 AA motion. |
 | [Visual Asset & Icon Inventory](ui/visual-asset-inventory.md) | Provider-independent asset backlog, 25-symbol migration map, coverage of all 18 page specs, and [HTML library comparison](ui/visual-asset-inventory.md#9-interactive-html-library-comparison) generation and Pro setup. |
 | [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://mihakralj.github.io/vyview/). |

@@ -25,6 +25,7 @@ const manifest = {
   'icon-logs': 'list',
   'icon-diagnostics': 'network--admin-control',
   'icon-settings': 'settings',
+  'icon-logout': 'logout',
   'icon-link': 'link',
   'icon-vlan': 'layers',
   'icon-plug': 'plug',

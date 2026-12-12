@@ -52,14 +52,14 @@ This confirms sample metadata paths, not the full report. The reported configura
 
 - **VyOS-native tree vocabulary** as the target browse model, with the four lenses above it.
 - **Configured-path identity** in navigation, breadcrumbs, search, and copied config paths.
-- **One selected path across Operate and Configure**, with a clear read-only boundary.
+- **One selected path in links** between operational evidence and saved configuration.
 - **Image-specific discovery** for roots, tabs, help, and supported capabilities; do not make a rolling-branch inventory into a permanent list.
 - **CLI equivalence as evidence:** show copyable source commands and familiar columns only where they are verified on the supported image.
 - **Keep cross-tree operator questions.** The home-router research remains useful for what Overview, WAN, and Hosts must answer even though its proposed section taxonomy is no longer canonical.
 
 ### Adapt
 
-- **Configure is an inspector, not a web editor.** It may display supported configuration formats, copied `set` lines, and read-only diffs/history. The UI must not stage or apply changes.
+- **One Configuration destination, not the proposed mode switch.** The entire GUI is read-only. Configuration displays saved nodes, copied `set` lines, and diffs/history without changing the surrounding navigation.
 - **Metadata parsing is not command execution.** Installed op-mode definitions may provide safe navigation metadata (command tokens and help text). They do not authorize a shell, a VyOS wrapper, or arbitrary `show` execution by a collector.
 - **Do not invent a VyOS settings schema.** Display configuration-derived values with their verified paths. The proposal's `service dashboard` example does not by itself establish an installed configuration node or justify a new write path.
 - **Existing HTTP routes remain stable.** `WAN` can map to `/internet`, `Hosts` to `/clients`, and `Log` to `/logs` or `/events` until route changes are deliberately implemented and tested.
@@ -72,7 +72,7 @@ This confirms sample metadata paths, not the full report. The reported configura
 | --- | --- |
 | Fixed claims such as “19 roots” or “68 nouns” | Do not hard-code as product truth. Discover the installed configuration and definitions; counts vary by release and image. |
 | Exact CLI columns/status codes for every proposed table | Defer until verified against source and captured output for each supported image. Keep the report's examples as test candidates, not current guarantees. |
-| Hiding every unconfigured node in every mode | Apply configured-only navigation to Operate, with explicit runtime-root exceptions. Configure and command help must not imply a full editable tree or expose mutation controls. |
+| Hiding every unconfigured node | The Configuration tree contains only saved nodes. Operational views may expose detected runtime roots. Neither surface implies an editable schema. |
 | `set`, `commit`, `save`, `discard`, or `rollback` controls in the web UI | Reject. They violate the read-only web boundary. The separate, unimplemented MCP write proposal remains governed by the native `set → commit-confirm → save` workflow and audit logging. |
 | Estimated click depths and claims of expert preference | Keep as design hypotheses. They are not usability-study results. Validate the tree with operators on representative images. |
 
@@ -100,7 +100,7 @@ Before calling the target IA implemented:
 1. Define and test a safe loader for installed configuration and op-mode metadata across supported VyOS images. Missing metadata must produce an explicit limitation, not an invented tree.
 2. Capture configured-root order, tab/help availability, and representative CLI output from each supported image; pin parser fixtures to image/version.
 3. Verify that every visible measurement has a valid native data source and current capability. Metadata alone is not telemetry.
-4. Test that mode switching preserves a valid selected path and that stale/removed paths fail visibly and safely.
+4. Test nested disclosure and scoped configuration links, including when a selected path disappears.
 5. Test palette parsing, filtering, copy behavior, and refusal to execute arbitrary or mutating commands.
 6. Preserve current HTTP route behavior during navigation migration, and update route tests only with an intentional implementation change.
 7. Validate the hierarchy with VyOS operators; the supplied report's depth estimates are not a substitute for usability testing.

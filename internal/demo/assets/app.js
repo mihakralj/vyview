@@ -33,16 +33,83 @@ if (railToggle) {
 }
 
 document.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-copy]')
+  const button = event.target.closest('button[data-copy], button[data-copy-target]')
   if (!button) return
   const status = button.closest('.inspector, section').querySelector('[data-copy-status]')
   try {
-    await navigator.clipboard.writeText(button.dataset.copy)
+    const text = button.dataset.copyTarget
+      ? document.getElementById(button.dataset.copyTarget).textContent
+      : button.dataset.copy
+    await navigator.clipboard.writeText(text)
     status.textContent = 'Copied.'
   } catch {
     status.textContent = 'Clipboard unavailable. Select the value and copy it manually.'
   }
 })
+
+let configQuery = ''
+let openBeforeFind = null
+function refreshConfigFind() {
+  const tree = document.getElementById('saved-nodes')
+  if (!tree) return
+  const input = document.getElementById('config-query')
+  const tools = input.closest('.config-find')
+  tools.hidden = false
+  if (input.value !== configQuery) input.value = configQuery
+  const terms = configQuery.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const result = tools.querySelector('[data-config-results]')
+  tools.querySelector('[data-clear-config]').hidden = !configQuery
+  if (!terms.length) {
+    if (openBeforeFind) {
+      for (const row of tree.querySelectorAll('.config-branch, .config-leaf')) {
+        row.hidden = false
+        row.classList.remove('config-match')
+        if (row.tagName === 'DETAILS') row.open = openBeforeFind.has(row.dataset.configPath)
+      }
+      openBeforeFind = null
+    }
+    tree.hidden = false
+    result.textContent = ''
+    return
+  }
+  if (!openBeforeFind) {
+    openBeforeFind = new Set(Array.from(tree.querySelectorAll('details[open]'), el => el.dataset.configPath))
+  }
+  // Match a redacted path or leaf value; keep the path to each hit visible.
+  const visit = (group, parent, insideMatch) => {
+    let hits = 0
+    for (const row of group.children) {
+      const branch = row.tagName === 'DETAILS'
+      if (!branch && !row.classList.contains('config-leaf')) continue
+      const path = branch ? row.dataset.configPath : `${parent} ${row.textContent}`
+      const lower = path.toLowerCase()
+      const match = !insideMatch && terms.every(term => lower.includes(term))
+      const below = branch ? visit(row.querySelector(':scope > .config-children'), path, insideMatch || match) : 0
+      row.hidden = !insideMatch && !match && !below
+      row.classList.toggle('config-match', match)
+      if (branch && !insideMatch) row.open = match || below > 0
+      hits += Number(match) + below
+    }
+    return hits
+  }
+  const hits = visit(tree, tree.dataset.parentPath, false)
+  tree.hidden = hits === 0
+  result.textContent = hits ? `${hits} matching ${hits === 1 ? 'node' : 'nodes'}` : 'No matching nodes. Try a shorter path or value.'
+}
+if (location.pathname === '/config') {
+  refreshConfigFind()
+  document.addEventListener('input', event => {
+    if (event.target.id !== 'config-query') return
+    configQuery = event.target.value
+    refreshConfigFind()
+  })
+  document.addEventListener('click', event => {
+    if (!event.target.closest('[data-clear-config]')) return
+    configQuery = ''
+    refreshConfigFind()
+    document.getElementById('config-query').focus()
+  })
+}
 
 const columnStorageKey = 'vyview-demo-interface-columns'
 const initColumnChooser = () => {
@@ -226,16 +293,23 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         if (!payload || typeof payload.html !== 'string') return
         const tmp = document.createElement('div')
         tmp.innerHTML = payload.html
+        // A saved branch can move to a different DOM position after a refresh.
+        const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
+        const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
+        if (openPaths) {
+          for (const branch of main.querySelectorAll('[data-config-path]')) {
+            branch.open = openPaths.has(branch.dataset.configPath)
+            if (focusedPath === branch.dataset.configPath) branch.querySelector('summary').focus({ preventScroll: true })
+          }
+          refreshConfigFind()
+        }
         if (typeof payload.rail === 'string') {
           const currentNav = document.querySelector('.rail nav[aria-label="Main navigation"]')
           const railTemplate = document.createElement('div')
           railTemplate.innerHTML = payload.rail
           const nextNav = railTemplate.querySelector('.rail nav[aria-label="Main navigation"]')
           if (currentNav && nextNav) morphChildren(currentNav, nextNav)
-          const currentModes = document.querySelector('.rail-modes')
-          const nextModes = railTemplate.querySelector('.rail-modes')
-          if (currentModes && nextModes) morphChildren(currentModes, nextModes)
         }
         const sheet = document.querySelector('[data-tree-contents]')
         if (sheet && typeof payload.tree === 'string') {

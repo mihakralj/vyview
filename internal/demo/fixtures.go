@@ -3,6 +3,8 @@ package demo
 import (
 	"context"
 	"strings"
+
+	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
 func row(id, name, status, detail, related string, values ...string) Record {
@@ -56,6 +58,9 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 	if scenario != "unavailable" {
 		enhancePage(&page, path, rangeID)
 		switch {
+		case path == "/config":
+			page.ConfigTree = ConfigNodes(fixtureTree.Children, "")
+			_, page.SetBlock = vyosconfig.Flatten(fixtureTree)
 		case strings.HasPrefix(path, "/interfaces/") && path != "/interfaces/eth0" && path != "/interfaces/eth3" && path != "/interfaces/eth4":
 			samples := map[string][]int{
 				"eth3.10": {180, 240, 220, 340, 410, 330, 312, 460, 120},
@@ -215,12 +220,16 @@ func fixturePages() map[string]Page {
 				row("wan-lan", "WAN → LAN", "Drop", "Unsolicited ingress is dropped.", "", "WAN", "LAN", "drop"),
 			}},
 		}},
-		"/conntrack": {Title: "Conntrack & NAT", Description: "Example connection state, hardware path, and translations.", Source: "Conntrack and NAT snapshots", Sections: []Section{
+		"/conntrack": {Title: "conntrack", Description: "Example connection state and hardware path.", Source: "Connection-tracking snapshot", Sections: []Section{
 			{"flows", "Flows", []string{"Protocol", "Source", "Destination", "Path"}, []Record{
 				row("flow-41", "Flow 41", "Established", "Original 192.0.2.20:52646 → 198.51.100.80:443; reply 198.51.100.80:443 → 203.0.113.42:52646. Source NAT translates 192.0.2.20 to 203.0.113.42. Example hardware path.", "/dataplane", "TCP", "192.0.2.20:52646", "198.51.100.80:443", "Hardware"),
 				row("flow-42", "Flow 42", "Replied", "Original 192.0.2.12:50253 → 198.51.100.53:53; reply 198.51.100.53:53 → 203.0.113.42:50253. Example DNS query tracked in software.", "/services", "UDP", "192.0.2.12:50253", "198.51.100.53:53", "Software"),
 			}},
-			{"nat", "NAT rules", []string{"Type", "Translation"}, []Record{row("src-100", "NAT 100", "Active", "Masquerade LAN traffic on WAN.", "/firewall", "Source", "203.0.113.42")}},
+		}},
+		"/nat": {Title: "nat", Description: "Example address translations observed in connection-tracking entries.", Source: "Connection-tracking snapshot", Sections: []Section{
+			{"translations", "Translations", []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}, []Record{
+				row("nat-flow-41", "SNAT", "Established", "Source address translation observed in the example conntrack entry.", "/conntrack", "SNAT", "TCP", "192.0.2.20:52646", "198.51.100.80:443", "203.0.113.42:52646", "Hardware"),
+			}},
 		}},
 		"/routing": {Title: "Routing", Description: "BGP/BFD neighbor state and route inventory. Filter routes by prefix.", Source: "FRR routing snapshot", Sections: []Section{
 			{"neighbors", "Neighbors", []string{"Peer", "ASN", "BFD"}, []Record{
@@ -274,7 +283,7 @@ func fixturePages() map[string]Page {
 				row("wan", "interfaces / ethernet / eth0", "Configured", "Primary WAN address and interface description.", "/interfaces/eth0", "203.0.113.42/24"),
 				row("auth", "system / login / authentication", "Redacted", "No original secret exists in the demo data.", "", "[REDACTED]"),
 			}},
-			{"set", "Set commands", []string{"Command"}, []Record{row("wan", "WAN address", "Configured", "This example displays a command as text only.", "/interfaces/eth0", "set interfaces ethernet eth0 address '203.0.113.42/24'")}},
+			{ID: "set", Title: "Set commands"},
 			{"diff", "Diff", []string{"Before", "After"}, []Record{
 				row("ntp", "NTP source", "Changed", "Compare r40 with r41: example time source changed.", "/services", "198.51.100.123", "192.0.2.123"),
 				row("auth", "Authentication value", "Redacted", "Change detected without revealing the old or new value.", "", "[REDACTED]", "[REDACTED]"),

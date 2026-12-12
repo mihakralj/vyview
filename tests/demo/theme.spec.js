@@ -11,10 +11,10 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(248, 113, 113)')
   await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(96, 165, 250)')
 
-  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('link', { name: 'settings', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Dark theme' })).toHaveAttribute('aria-current', 'true')
   await page.getByRole('link', { name: 'Light theme' }).click()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Overview' }).click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'overview' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 249, 252)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(238, 242, 247)')

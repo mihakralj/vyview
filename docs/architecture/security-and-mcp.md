@@ -27,8 +27,9 @@ Browser input is treated as untrusted; OS access is confined to compile-time all
   - Optional local **`argon2id`** users (`m=64 MiB, t=3, p=1`), **mTLS** client certs (VyOS PKI), **trusted-proxy forward-auth**, and device-bound **kiosk tokens**.
   - Remote/off-router polling uses dedicated **SSH public-key-only** accounts (generated and tested on first run).
 - **Sessions & rate limits:**
-  - Random 256-bit session IDs stored in RAM (`12 h` idle, `7 d` absolute, rotated on login).
-  - Cookies: `Secure; HttpOnly; SameSite=Strict`. Revalidate session on every SSE/fragment request.
+  - Live mode defaults to VyOS authentication; the fixture demo does not collect credentials. Use the HTTPS reverse proxy for LAN password login, or a loopback listener for local access. A certificate-authenticated request shows its certificate identity but no password logout control.
+  - Password sessions use random 256-bit IDs stored in server RAM (`12 h` idle, `7 d` absolute, rotated on login). **Keep me signed in on this browser** is on by default: the opaque cookie survives browser restarts, not service restarts. Clearing the checkbox omits the cookie's `Max-Age`. Neither the username nor the password is encoded in it.
+  - Session cookies are host-only, `HttpOnly; SameSite=Strict`, and `Secure` on HTTPS (including trusted proxy HTTPS). Every new SSE/fragment request requires authentication. The sign-out icon beside the username submits a CSRF-protected `POST /logout` that revokes the server session and clears the browser cookie.
   - Rate limits: login `5/min/IP` with lockout, search `10/s/session`, export `1/s/session`, new SSE streams `10/min/session`.
 
 ---

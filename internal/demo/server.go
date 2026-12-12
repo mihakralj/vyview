@@ -13,9 +13,11 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,18 +106,25 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
 
-	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
+	shellMeta := func(ctx context.Context) ShellMeta {
 		var meta ShellMeta
 		if mp, ok := provider.(MetaProvider); ok {
 			meta = mp.Meta(ctx)
 		}
+		meta.User = auth.UserFromContext(ctx)
+		meta.LogoutCSRF = auth.CSRFFromContext(ctx)
+		return meta
+	}
+
+	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
+		meta := shellMeta(ctx)
 		if selection := strings.TrimSpace(q.Get("node")); selection != "" {
 			meta.SelectedNode = selection
 			if len(meta.SelectedNode) > 1024 {
 				return "", nil, "configuration path too long", nil
 			}
 			if reqPath != "/config" && reqPath != "/tree" && reqPath != "/search" {
-				expected, _, _ := strings.Cut(inferredNode(reqPath, configFor(meta)), " ")
+				expected, _, _ := strings.Cut(inferredNode(reqPath, configFor(meta, q.Get("scenario"))), " ")
 				given, _, _ := strings.Cut(meta.SelectedNode, " ")
 				if expected != given {
 					return "", nil, "configuration path does not belong to this view", nil
@@ -177,9 +186,18 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				}
 				view.EvidenceLinks["event:"+event.ID] = viewURLMode(meta.Live, "/logs", scenario, eventRange, "tab", "events", "sel", event.ID, "scoutTheme", theme) + "#details"
 			}
+			links := make(map[string]string)
+			for _, branch := range branchChildren(configFor(meta, scenario)) {
+				links[branch.Name] = evidence("/config", "node", branch.Name)
+			}
 			for _, item := range view.Shell.Rail {
-				if item.TreeRoot && data.RootDetails[item.Title] != "" {
-					view.Roots = append(view.Roots, NavItem{Title: item.Title, Href: item.Href})
+				if item.TreeRoot {
+					links[item.Title] = item.Href
+				}
+			}
+			for _, name := range slices.Sorted(maps.Keys(links)) {
+				if data.RootDetails[name] != "" {
+					view.Roots = append(view.Roots, NavItem{Title: name, Href: links[name]})
 				}
 			}
 			return "overview.html", view, "", nil
@@ -188,14 +206,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			search := newSearchView(ctx, provider, shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), meta, catalog())
 			return "search.html", search, "", nil
 		}
-		if reqPath == "/tree" || (reqPath == "/config" && meta.SelectedNode != "") {
-			heading := "Configuration tree"
-			if reqPath == "/config" {
-				heading = "Configuration inspector"
-			}
-			shared := shellWithMeta(reqPath, heading, scenario, rangeID, theme, meta)
-			v, err := newBranchView(shared, meta)
-			return "tree.html", v, "", err
+		if reqPath == "/tree" {
+			return "tree.html", shellWithMeta(reqPath, "Router views", scenario, rangeID, theme, meta), "", nil
 		}
 		if reqPath == "/ai-diagnostics" {
 			return "ai.html", AIView{
@@ -203,7 +215,13 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				CSRF:  auth.CSRFFromContext(ctx),
 			}, "", nil
 		}
-		page, err := provider.Page(ctx, reqPath, rangeID, scenario)
+		shared := shellWithMeta(reqPath, "", scenario, rangeID, theme, meta)
+		var page Page
+		if reqPath == "/config" && shared.Node != "" {
+			page, err = scopedConfigPage(shared, meta)
+		} else {
+			page, err = provider.Page(ctx, reqPath, rangeID, scenario)
+		}
 		if err != nil {
 			return "", nil, "", err
 		}
@@ -215,7 +233,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if sort := q.Get("sort"); sort != "" && sort != "name" && sort != "status" {
 			return "", nil, "unknown sort", nil
 		}
-		data, err := pageView(filterCLIPage(page, q), shellWithMeta(page.Path, page.Title, scenario, rangeID, theme, meta), q)
+		shared.Heading = page.Title
+		data, err := pageView(filterCLIPage(page, q), shared, q)
 		if err != nil {
 			return "", nil, "", err
 		}
@@ -416,8 +435,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				shared = view.Shell
 			case PageView:
 				shared = view.Shell
-			case branchView:
-				shared = view.Shell
+			case Shell:
+				shared = view
 			default:
 				return nil, [32]byte{}, fmt.Errorf("unsupported streaming view %T", data)
 			}
@@ -425,7 +444,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
-			tree, err := renderBytes("tree-sheet-contents", shared)
+			tree, err := renderBytes("tree-index", shared)
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
@@ -522,12 +541,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 					name, data, bad, err := buildView(r.Context(), targetPath, q)
 					if errors.Is(err, ErrNotFound) {
 						name = "page.html"
-						var meta ShellMeta
-						if mp, ok := provider.(MetaProvider); ok {
-							meta = mp.Meta(r.Context())
-						}
 						data = PageView{
-							Shell: shellWithMeta(targetPath, "Source unavailable", "", q.Get("range"), q.Get("scoutTheme"), meta),
+							Shell: shellWithMeta(targetPath, "Source unavailable", "", q.Get("range"), q.Get("scoutTheme"), shellMeta(r.Context())),
 							Page: Page{
 								Path: targetPath, Title: "Source unavailable",
 								Description: "This view no longer has current source readings. Available views remain in navigation.",

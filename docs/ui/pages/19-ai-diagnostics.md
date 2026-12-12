@@ -4,6 +4,8 @@
 >
 > **Route:** `/ai-diagnostics`
 >
+> **Reached from:** settings › Tools, the command palette, and more on mobile. The rail keeps `settings` highlighted while this page is open.
+>
 > **Status:** Implemented in the prototype. Local mock-provider tests cover request handling and browser workflows; paid-provider compatibility and target-router resource budgets require separate validation.
 
 ## Layout & Key Views

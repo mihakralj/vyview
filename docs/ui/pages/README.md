@@ -1,6 +1,6 @@
 # Page Specifications
 
-> Standardized specifications for every operational page in vyview. Each spec defines the primary operator question, required layout and views, data sources and cadences, and UX/consistency constraints. The target navigation is the four cross-tree lenses plus a capability-aware VyOS configuration tree; page filenames are stable spec identifiers, not a navigation hierarchy.
+> Standardized specifications for every operational page in vyview. Each spec defines the primary operator question, required layout and views, data sources and cadences, and UX/consistency constraints. The four lenses, available operational sections, Configuration, and Settings share one navigation stack. Configuration contains the saved VyOS tree; page filenames are stable spec identifiers, not a navigation hierarchy.
 
 These are **target behavior specifications**, not an implementation inventory. The [roadmap](../../roadmap.md) records delivery status; a feature is not considered implemented merely because it appears below.
 

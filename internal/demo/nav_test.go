@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
 func TestNativeNavigation(t *testing.T) {
@@ -16,11 +18,11 @@ func TestNativeNavigation(t *testing.T) {
 	for _, entry := range s.Mobile {
 		mobile = append(mobile, entry.Title)
 	}
-	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"Overview", "WAN", "Hosts", "Log"}) ||
-		!slices.IsSorted(rail[4:len(rail)-1]) || rail[len(rail)-1] != "Settings" {
+	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"overview", "wan", "hosts", "log"}) ||
+		!slices.IsSorted(rail[4:len(rail)-2]) || !slices.Equal(rail[len(rail)-2:], []string{"configuration", "settings"}) {
 		t.Errorf("unexpected lens/root order: %v", rail)
 	}
-	if !slices.Equal(mobile, []string{"Overview", "WAN", "Hosts", "Log", "Tree"}) {
+	if !slices.Equal(mobile, []string{"overview", "wan", "hosts", "log", "more"}) {
 		t.Errorf("mobile navigation: %v", mobile)
 	}
 	live := shellWithMeta("/", "Overview", "", "live", "", ShellMeta{Live: true})
@@ -31,7 +33,39 @@ func TestNativeNavigation(t *testing.T) {
 	}
 }
 
-func TestSelectedSubtreeSurvivesModeSwitch(t *testing.T) {
+func TestNavigationLabelsAreLowercaseAndConntrackNATAreSeparate(t *testing.T) {
+	s := shellWithMeta("/system", "system", "", "live", "", ShellMeta{
+		Live:         true,
+		RuntimeRoots: map[string]bool{"system": true},
+	})
+	for _, entry := range s.Rail {
+		if entry.Title != strings.ToLower(entry.Title) {
+			t.Errorf("rail label %q is not lowercase", entry.Title)
+		}
+		for _, item := range entry.Items {
+			if item.Title != strings.ToLower(item.Title) {
+				t.Errorf("rail item %q is not lowercase", item.Title)
+			}
+		}
+	}
+
+	var system NavSection
+	for _, entry := range s.Rail {
+		if entry.Title == "system" {
+			system = entry
+			break
+		}
+	}
+	var titles []string
+	for _, item := range system.Items {
+		titles = append(titles, item.Title)
+	}
+	if !slices.Contains(titles, "conntrack") || !slices.Contains(titles, "nat") {
+		t.Errorf("system views should list conntrack and nat separately: %v", titles)
+	}
+}
+
+func TestSavedBranchLinksAndScopedCommands(t *testing.T) {
 	h, err := Handler()
 	if err != nil {
 		t.Fatal(err)
@@ -41,10 +75,10 @@ func TestSelectedSubtreeSurvivesModeSwitch(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()
-		if w.Code != 200 || !strings.Contains(body, "/config?node=interfaces") || !strings.Contains(body, "/tree?node=interfaces") {
+		if w.Code != 200 || !strings.Contains(body, "/config?node=interfaces") {
 			t.Fatalf("selected object links missing on %s (%d)", path, w.Code)
 		}
-		if strings.HasPrefix(path, "/config") && (!strings.Contains(body, "set interfaces ethernet eth0 address") || strings.Contains(body, "set system login")) {
+		if strings.HasPrefix(path, "/config") && (!strings.Contains(body, "set interfaces ethernet eth0 address") || strings.Contains(body, "set system host-name")) {
 			t.Fatalf("configuration inspector did not scope commands to selected branch")
 		}
 	}
@@ -62,8 +96,21 @@ func TestMissingConfigurationSelectsNearestSavedBranch(t *testing.T) {
 		if !s.MissingNode || s.Node != tt.want {
 			t.Errorf("missing branch %q -> %q, want %q", tt.meta.SelectedNode, s.Node, tt.want)
 		}
-		if _, err := newBranchView(s, tt.meta); err != nil {
-			t.Fatal(err)
+	}
+}
+
+func TestSavedOnlyRootsStayInsideConfiguration(t *testing.T) {
+	meta := ShellMeta{Live: true, Config: vyosconfig.Parse("nat {\n source {\n }\n}")}
+	s := shellWithMeta("/config", "Configuration", "", "live", "", meta)
+	for _, entry := range s.Rail {
+		if entry.Title == "nat" {
+			t.Error("configuration-only root leaked into the operational rail")
 		}
+	}
+	meta.SelectedNode = "nat"
+	s = shellWithMeta("/config", "Configuration", "", "live", "", meta)
+	page, err := scopedConfigPage(s, meta)
+	if err != nil || len(page.ConfigTree) != 1 || page.ConfigTree[0].Name != "source" || !page.ConfigTree[0].Block {
+		t.Fatalf("saved branch missing from inspector: %+v (%v)", page.ConfigTree, err)
 	}
 }

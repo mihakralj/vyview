@@ -9,6 +9,7 @@
 Preferences belonging strictly to vyview itself (never VyOS router configuration), organized into **separate labelled radio / segmented control groups** (WCAG 2.2 AA, consistent capitalization — never mixing independent settings inside one tab bar):
 
 - **Appearance:** Theme (`Dark` / `Light` / `System`), Density (`Comfortable` / `Compact` / `Wall`), Reduced motion toggle.
+- **Tools:** Link to [AI Diagnostics](19-ai-diagnostics.md) when it is available. Navigation only; it changes nothing on the router.
 - **Demo Scenario *(demo builds only)*:** Separate labelled control group (`Normal` / `Warning` / `Unavailable`).
 - **Display & Formatting:**
   - **Units:** Rates in bits/s vs. bytes/s, traffic in SI vs. IEC, temperature in `°C` vs. `°F`
