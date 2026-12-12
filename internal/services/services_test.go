@@ -17,3 +17,11 @@ func TestParseChronyAndSystemctl(t *testing.T) {
 		t.Fatalf("unexpected units: %+v", units)
 	}
 }
+
+func TestKeaPackagedAndInstancedUnitNames(t *testing.T) {
+	raw := []byte("isc-kea-dhcp4-server.service loaded active running DHCPv4\nisc-kea-dhcp6-server@blue.service loaded failed failed DHCPv6\n")
+	units := ParseSystemctlServices(raw)
+	if len(units) != 2 || units[0].DisplayName != "Kea DHCPv4" || units[1].DisplayName != "Kea DHCPv6" || units[1].Active != "failed" {
+		t.Fatalf("unexpected DHCP service evidence: %+v", units)
+	}
+}

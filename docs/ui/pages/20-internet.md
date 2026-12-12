@@ -1,6 +1,8 @@
 # WAN
 
-> **Navigation lens:** `WAN` · **Primary Questions:** *"Is it me or the ISP?"*, *"How much have I used?"*, and *"Am I getting the speed I pay for?"* · **Routes:** `/internet` *(target; the prototype lands on `/diagnostics`)*, `/internet/{subview}`
+> **Navigation lens:** `WAN` · **Primary Questions:** *"Is it me or the ISP?"*, *"How much have I used?"*, and *"Am I getting the speed I pay for?"* · **Route:** `/internet` (preview); `/internet/{subview}` is a target.
+
+The live preview shows the scheduled connectivity chain, probe targets and history, and the kernel default-route interface's measured RX/TX when available. `/diagnostics` remains a direct route to the checks. Billing totals, external address history, and scheduled speed tests below are targets, not measurements supplied by this preview.
 
 ---
 

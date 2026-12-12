@@ -7,7 +7,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(13, 21, 38)')
-  await expect(page.locator('.chart-card')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
+  await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
   await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(248, 113, 113)')
   await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(96, 165, 250)')
 
@@ -18,7 +18,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 249, 252)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(238, 242, 247)')
-  await expect(page.locator('.chart-card')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(185, 28, 28)')
   await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(37, 99, 235)')
   const { violations } = await new AxeBuilder({ page }).analyze()

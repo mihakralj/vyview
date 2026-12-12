@@ -373,7 +373,7 @@ func TestLivePartialOpticsDoesNotInventMeasurementsOrThresholds(t *testing.T) {
 
 func TestLiveProviderHTTPViews(t *testing.T) {
 	store := ring.NewStore(60)
-	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	t0 := time.Now().Add(-2 * time.Second)
 	uptime := 90061.0
 	crit := 95.0
 
@@ -455,8 +455,8 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	}{
 		{
 			path:   "/",
-			want:   []string{"vyos-mono", "Live", "Interfaces", "eth0", "eth3", "pppoe10", "54 °C", "10.8 W"},
-			forbid: []string{"Demo data", "Example gateway", "demo-router", "WAN · pppoe10", "WAN · eth0"},
+			want:   []string{"vyos-mono", "Live", "Interfaces", "eth0", "eth3", "pppoe10", "54 °C", "10.8 W", `data-metric="iface:pppoe10"`},
+			forbid: []string{"Demo data", "Example gateway", "demo-router", `data-metric="iface:all"`},
 		},
 		{
 			path:   "/interfaces",
@@ -598,7 +598,7 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		want   []string
 		forbid []string
 	}{
-		{"/config", []string{"Running configuration tree", "[REDACTED]", "/interfaces/eth0"}, []string{"NEW-SECRET", "OLD-SECRET"}},
+		{"/config", []string{"Saved configuration tree", "[REDACTED]", "/interfaces/eth0"}, []string{"NEW-SECRET", "OLD-SECRET"}},
 		{"/config?tab=set", []string{"set interfaces ethernet eth0 description", "[REDACTED]"}, []string{"NEW-SECRET"}},
 		{"/config?tab=diff", []string{"Old", "New", "•••••• (changed)"}, []string{"NEW-SECRET", "OLD-SECRET"}},
 		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},

@@ -1,0 +1,18 @@
+.palette-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+}
+.palette-dialog::backdrop { background: var(--overlay, rgba(0, 0, 0, .55)); }
+.palette .filters { margin-top: 1rem; }
+.palette .filters label { flex: 1 1 15rem; }
+.palette .filters input { width: 100%; }
+.palette .results { overflow-wrap: anywhere; }
+.palette [hidden] { display: none; }
+.palette-dialog .card { margin: 0; border: 0; }
+.cli-reference { margin-block: .75rem; }
+.cli-reference summary { cursor: pointer; color: var(--muted); }
+.cli-reference section { padding-block: .5rem; }

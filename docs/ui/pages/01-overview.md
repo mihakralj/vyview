@@ -8,6 +8,8 @@
 
 Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It provides a verdict and compact summaries, then links into the WAN and Hosts lenses and configured VyOS roots.
 
+The preview distinguishes `Unknown` from a passing check. It uses dated gateway, upstream and DNS evidence, measured capacity risks, and the current default-route interface; a lone failed internet target is not an outage. Reason timestamps are **observation times**, not a claim about when a condition began. Running-versus-saved parity, dual-stack multi-target coverage, WAN plan percentages and first-seen host history remain release goals.
+
 1. **Keep the CLI context visible.** Show a copyable, non-executing prompt/header with hostname, VyOS and kernel versions, uptime, HA role when available, config-save state, and last refresh.
 2. **Verdict is deterministic and explains itself.** Show `Healthy`, `Degraded`, or `Down`; any non-healthy state includes evidence, affected objects, and when it began.
 3. **Separate failure from configuration drift.** Unsaved configuration is a visible state warning, not by itself a health-verdict failure. A reliable, imminent `commit-confirm` rollback may affect the verdict because it threatens the running state.

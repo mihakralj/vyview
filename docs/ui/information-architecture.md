@@ -1,6 +1,6 @@
 # Information Architecture
 
-> Defines the target navigation for vyview: four cross-tree operator lenses above a capability-aware VyOS configuration tree, with a read-only configuration inspector and a CLI-shaped command palette. This is a target specification; the prototype still uses the earlier question-ordered rail.
+> Four cross-tree operator lenses sit above the VyOS configuration tree. The preview implements a read-only saved-configuration inspector and an image-aware CLI palette. The contract below also describes release goals; see [migration status](#5-evidence-and-migration-status) for the limits of the preview.
 
 ---
 
@@ -77,6 +77,10 @@ flowchart TD
 
 The palette must not run `ping`, `traceroute`, `mtr`, packet capture, arbitrary `show` commands, or any `set`/`commit` command. A command without a corresponding safe view can be copied for use in the router CLI, but is never launched by the web UI. Search indexes and answer cards include only currently supported data sources.
 
+**Preview boundaries.** The server indexes `show` and optional `monitor/log` definitions under `/opt/vyatta/share/vyatta-op/templates` once per handler lifetime. It reads literal help and notes whether a run directive exists; it never stores the directive body or evaluates dynamic completions. Restart after an image change. Missing, unreadable and oversized definitions have an explicit unavailable or partial-index state. The demo catalog is illustrative.
+
+Palette input stays in the browser. History retains only literal installed command names in the current tab session, not pasted text, argument values, configuration paths or table patterns. Table operations use rendered record rows; `match` and `no-match` accept literal text, `^`, `$`, `.`, and one `.*` wildcard, not an unrestricted regular expression. Live evidence indexing uses saved configuration, ring data and fresh existing snapshots; opening the palette does not start a collector. The fixture has individual DHCP leases; the live DHCP pool-utilization table is **not** a lease list. An installed command without indexed backing remains documentation, not a link.
+
 ### CLI Equivalence and Derived Values
 
 - Every data view states its CLI equivalent as a prompt line with a copy button. Composite views list each source command separately.
@@ -129,4 +133,4 @@ The product's optional MCP write model remains separate and not implemented in t
 
 The current target follows the proposal summarized in [VyOS-Native IA Research](../reviews/vyos-native-ia-research.md). Its sample references to rolling op-mode definitions are useful evidence, not a substitute for fixtures from each supported image. Before release, test the installed definition loader, configured-root ordering, tab support, CLI columns, and status codes on representative 1.5 LTS and rolling images.
 
-The earlier eight-section question-ordered rail was implemented in the prototype, but is superseded as the target navigation taxonomy. Its scenario research remains relevant to the Overview and the four lenses; see the historical [Operate IA Research](../reviews/operate-ia-research.md). No prototype navigation or route migration is implied by this documentation change.
+The preview replaces the eight-section rail with four lenses, configured roots and a mobile Tree sheet. `/tree?node=…` and `/config?node=…` address the same selected branch. Tree values come from the redacted **saved** configuration, not an edit session. Missing CLI definitions, a missing saved configuration, or an unavailable collector do not justify substituting fixture data. The earlier [Operate IA Research](../reviews/operate-ia-research.md) still informs the questions the lenses answer.

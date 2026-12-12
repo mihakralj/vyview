@@ -26,7 +26,7 @@ Each page spec uses the same contract: its heading names the operator question a
 
 ## Page Index
 
-The [Information Architecture](../information-architecture.md#3-lens-and-tree-mapping) maps these page specs to target lenses and VyOS tree paths. The current prototype still has the earlier question-ordered rail. File numbers are stable identifiers, not navigation order.
+The [Information Architecture](../information-architecture.md#3-lens-and-tree-mapping) maps these page specs to the four lenses and VyOS tree paths. Page specs include release goals beyond the preview. File numbers are stable identifiers, not navigation order.
 
 1. [Overview](01-overview.md) — *"Is the internet working, and is it me or the ISP?"* → *"Why is it slow, and who is using it?"* → *"Where is device X?"*
 2. [Interfaces List](02-interfaces-list.md) — *"Are links up, at what speed, and how are they structured?"*

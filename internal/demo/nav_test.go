@@ -1,78 +1,69 @@
 package demo
 
 import (
-	"reflect"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
-func sectionTitles(sections []NavSection) []string {
-	var titles []string
-	for _, section := range sections {
-		titles = append(titles, section.Title)
-	}
-	return titles
-}
-
-func TestRailGroupsViewsByOperatorQuestion(t *testing.T) {
+func TestNativeNavigation(t *testing.T) {
 	s := shell("/", "Overview", "normal", "1h", "")
-	want := []string{"Overview", "Internet", "Clients", "Traffic", "Security", "Services", "Network", "System", "Settings"}
-	if got := sectionTitles(s.Rail); !reflect.DeepEqual(got, want) {
-		t.Fatalf("rail sections = %v, want %v", got, want)
+	var rail, mobile []string
+	for _, entry := range s.Rail {
+		rail = append(rail, entry.Title)
 	}
-	if s.Rail[0].Items[0].Title != "Health & Alerts" || !s.Rail[0].Current || !s.Rail[0].Primary {
-		t.Fatalf("Overview section should be primary on / and list Health & Alerts: %+v", s.Rail[0])
+	for _, entry := range s.Mobile {
+		mobile = append(mobile, entry.Title)
+	}
+	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"Overview", "WAN", "Hosts", "Log"}) ||
+		!slices.IsSorted(rail[4:len(rail)-1]) || rail[len(rail)-1] != "Settings" {
+		t.Errorf("unexpected lens/root order: %v", rail)
+	}
+	if !slices.Equal(mobile, []string{"Overview", "WAN", "Hosts", "Log", "Tree"}) {
+		t.Errorf("mobile navigation: %v", mobile)
+	}
+	live := shellWithMeta("/", "Overview", "", "live", "", ShellMeta{Live: true})
+	for _, entry := range live.Rail {
+		if entry.Title == "firewall" || entry.Title == "service" {
+			t.Errorf("fixture configuration leaked into live navigation: %+v", entry)
+		}
 	}
 }
 
-func TestMobileBarIsFixedFiveItems(t *testing.T) {
-	s := shell("/vpn/wireguard", "WireGuard", "normal", "1h", "")
-	var got []string
-	for _, item := range s.Mobile {
-		got = append(got, item.Title)
+func TestSelectedSubtreeSurvivesModeSwitch(t *testing.T) {
+	h, err := Handler()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := []string{"Overview", "Internet", "Clients", "Events", "More"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("mobile bar = %v, want %v", got, want)
+
+	for _, path := range []string{"/tree?node=interfaces+ethernet+eth0", "/config?node=interfaces+ethernet+eth0&tab=set"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, "/config?node=interfaces") || !strings.Contains(body, "/tree?node=interfaces") {
+			t.Fatalf("selected object links missing on %s (%d)", path, w.Code)
+		}
+		if strings.HasPrefix(path, "/config") && (!strings.Contains(body, "set interfaces ethernet eth0 address") || strings.Contains(body, "set system login")) {
+			t.Fatalf("configuration inspector did not scope commands to selected branch")
+		}
 	}
 }
 
-func TestRailOpensOnlyTheActiveSection(t *testing.T) {
-	s := shell("/vpn/wireguard", "WireGuard", "normal", "1h", "")
-	for _, section := range s.Rail {
-		if section.Open != (section.Title == "Services") {
-			t.Fatalf("section %q open = %v on /vpn/wireguard", section.Title, section.Open)
+func TestMissingConfigurationSelectsNearestSavedBranch(t *testing.T) {
+	for _, tt := range []struct {
+		meta ShellMeta
+		want string
+	}{
+		{ShellMeta{Config: fixtureTree, SelectedNode: "interfaces ethernet eth0 vif 999"}, "interfaces ethernet eth0"},
+		{ShellMeta{Live: true, RuntimeRoots: map[string]bool{"system": true}, SelectedNode: "system"}, ""},
+	} {
+		s := shellWithMeta("/config", "Configuration inspector", "normal", "1h", "", tt.meta)
+		if !s.MissingNode || s.Node != tt.want {
+			t.Errorf("missing branch %q -> %q, want %q", tt.meta.SelectedNode, s.Node, tt.want)
 		}
-	}
-	services := s.Rail[5]
-	if services.Primary || !services.Current {
-		t.Fatalf("Services should be active but not the current page: %+v", services)
-	}
-	var current []string
-	for _, item := range services.Items {
-		if item.Current {
-			current = append(current, item.Title)
-		}
-	}
-	if !reflect.DeepEqual(current, []string{"WireGuard"}) {
-		t.Fatalf("current sub-views = %v", current)
-	}
-}
-
-func TestRailPromotesNextViewWhenPrimaryIsUnavailable(t *testing.T) {
-	meta := ShellMeta{HiddenPaths: map[string]bool{"/interfaces": true, "/dataplane": true}}
-	s := shellWithMeta("/topology", "Topology", "normal", "1h", "", meta)
-	var network NavSection
-	for _, section := range s.Rail {
-		if section.Title == "Network" {
-			network = section
-		}
-	}
-	if network.Href == "" || len(network.Items) != 0 || !network.Primary {
-		t.Fatalf("Network should fall back to Topology as its only view: %+v", network)
-	}
-	meta.HiddenPaths["/topology"] = true
-	for _, section := range shellWithMeta("/", "Overview", "normal", "1h", "", meta).Rail {
-		if section.Title == "Network" {
-			t.Fatal("a section without available views must not be listed")
+		if _, err := newBranchView(s, tt.meta); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

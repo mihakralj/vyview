@@ -5,61 +5,96 @@
   <div class="workspace">
     {{template "topbar" .Shell}}
     <main id="main" class="content">
-      <div class="page-heading">
-        <div><h1>Overview</h1><p>{{if .Shell.Live}}{{.Shell.Hostname}} · Read-only live telemetry{{else}}Example gateway · All values are simulated{{end}}</p></div>
-        <div class="range" role="group" aria-label="Throughput time range">
-          {{range .Ranges}}<a href="{{.Href}}" {{if .Selected}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
-        </div>
-      </div>
-      {{if .Alert}}<div class="alert" role="status">{{template "status-icon" "warning"}}<strong>{{if .Shell.Live}}Notice{{else}}Demo notice{{end}}</strong><span>{{.Alert}}</span><a href="{{index .EvidenceLinks `/health`}}">View health</a></div>{{end}}
-      <div class="hero-grid{{if and .Shell.Live (not .HasThroughput)}} hero-grid-no-chart{{end}}">
-        <div class="hero-side{{if .Shell.Live}} hero-side-single{{end}}">
-          {{if not .Shell.Live}}
-          <section class="card wan" aria-labelledby="wan-title">
-            <div class="card-heading"><h2 id="wan-title"><a href="{{index .EvidenceLinks `wan`}}">WAN · {{.WANName}}</a></h2><span class="source">Fixture</span></div>
-            <p class="state {{if eq .WANState `Up`}}state-ok{{else}}state-unknown{{end}}">{{template "status-icon" .WANState}} {{.WANState}}</p>
-            <p class="wan-address">{{.WANAddress}}</p>
-            {{if or .WANPrefix .WANGateway}}<p class="muted mono">{{if .WANPrefix}}{{.WANPrefix}}{{end}}{{if and .WANPrefix .WANGateway}} · {{end}}{{if .WANGateway}}gateway {{.WANGateway}}{{end}}</p>{{end}}
-            {{if or .WANLatency .WANLoss .WANLease}}<div class="wan-meta">{{if .WANLatency}}<span>Gateway RTT <strong>{{.WANLatency}}</strong></span>{{end}}{{if .WANLoss}}<span>Loss <strong>{{.WANLoss}}</strong></span>{{end}}{{if .WANLease}}<span>Lease <strong>{{.WANLease}}</strong></span>{{end}}</div>{{else}}<p class="muted">No demo sample available</p>{{end}}
+      <div class="overview">
+        <section class="overview-heading" aria-label="Router identity">
+          <div class="page-heading"><div><h1>Overview</h1>
+            <p>{{if .Shell.Live}}Read-only live telemetry{{else}}Example gateway · All values are simulated{{end}}</p></div>
+            {{if .PromptHost}}<div class="overview-prompt"><code>{{.PromptHost}}:~$</code>
+              <button type="button" class="copy-set-btn" data-copy="{{.PromptHost}}:~$" aria-label="Copy prompt">Copy</button>
+              <span class="sr-only" data-copy-status aria-live="polite"></span>
+            </div>{{end}}
+          </div>
+          <div class="overview-identity">
+            {{with .Version}}<span>{{.}}</span>{{end}}{{with .Kernel}}<span>Kernel <b>{{.}}</b></span>{{end}}
+            {{with .Uptime}}<span>Uptime <b>{{.}}</b></span>{{end}}
+            {{with .HA}}<span>HA <b>{{.}}</b></span>{{end}}
+            <a href="{{index .EvidenceLinks `/config`}}">Config: {{if .ConfigState}}{{.ConfigState}}{{else}}Unknown{{end}}</a>
+            {{with .Refreshed}}<span>Last sample <b>{{.}}</b></span>{{end}}
+          </div>
+        </section>
+
+        <section class="overview-verdict verdict-{{.Verdict.Status}}" aria-labelledby="verdict-title">
+          <div><h2 id="verdict-title"><a href="{{index .EvidenceLinks `/health`}}">Router verdict</a></h2>
+            {{template "status-icon" .Verdict.Status}} <strong class="verdict-state">{{.Verdict.State}}</strong></div>
+          <div><p>{{.Verdict.Detail}}</p><small>Derived from the available checks · no single CLI equivalent</small>{{range .Verdict.Reasons}}
+            <p><a href="{{index $.EvidenceLinks .Path}}">{{.Object}}</a> · {{.Text}} <small>Observed {{.Observed}}</small></p>{{end}}</div>
+        </section>
+
+        <div class="overview-grid">
+          <section id="wan" class="card overview-wan" aria-labelledby="wan-title">
+            <div class="card-heading"><h2 id="wan-title"><a href="{{index .EvidenceLinks `/internet`}}">WAN</a></h2>
+              <span class="source">Default route</span></div>
+            {{if .WANName}}<p class="overview-primary"><strong>{{.WANState}}</strong> <span class="muted">·</span> <a class="mono" href="{{index .EvidenceLinks (printf `iface:%s` .WANName)}}">{{.WANName}}</a></p>
+            {{else}}<p class="empty">WAN interface not identified by a current default route.</p>{{end}}
+            <div class="overview-facts">
+              {{with .WANAddress}}<span>Address <b class="mono">{{.}}</b></span>{{end}}{{with .WANPrefix}}<span>IPv6 <b class="mono">{{.}}</b></span>{{end}}
+              {{with .WANGateway}}<span>Gateway <b class="mono">{{.}}</b></span>{{end}}{{with .WANRX}}<span>RX <b>{{.}}</b></span>{{end}}{{with .WANTX}}<span>TX <b>{{.}}</b></span>{{end}}
+              {{with .WANLatency}}<span>Gateway RTT <b>{{.}}</b></span>{{end}}{{with .WANLoss}}<span>Loss <b>{{.}}</b></span>{{end}}
+            </div>
+            {{if .CheckState}}<p class="overview-checks muted"><a href="{{index .EvidenceLinks `/diagnostics`}}">Scheduled checks</a> · {{.CheckState}}</p>{{end}}
+            {{if .WANChecks}}<dl class="overview-check-list">{{range .WANChecks}}<div><dt>{{.Name}}</dt><dd><strong>{{.Value}}</strong> {{.Detail}}</dd></div>{{end}}</dl>{{end}}
+            {{if or (not .Shell.Live) .HasThroughput}}
+            <div class="overview-chart chart-card">
+              <div class="card-heading"><div><h3 id="chart-title">Throughput{{with .WANName}} · WAN {{.}}{{end}}</h3>
+                <p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}default-route interface counters{{else}}simulated samples{{end}}</p></div></div>
+              <div class="range" role="group" aria-label="Throughput time range">{{range .Ranges}}<a href="{{.Href}}" {{if .Selected}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
+              {{if .Shell.Live}}
+              <vy-chart id="overview-wan-chart" data-metric="iface:{{.WANName}}" data-range="{{.RangeID}}" data-mode="btop" data-unit="bps" data-height="230"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
+              {{else if .Points}}
+              <div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i class="legend-dot tx"></i> Transmit</span><span class="muted">{{.ChartUnit}}</span></div>
+              <svg class="chart" viewBox="0 0 800 220" role="img" aria-labelledby="chart-title chart-description">
+                <desc id="chart-description">Simulated throughput for {{.RangeLabel}}. Peak receive {{.PeakRX}} {{.ChartUnit}} and peak transmit {{.PeakTX}} {{.ChartUnit}}. Sample values follow the chart.</desc>
+                <g class="grid-lines"><path d="M40 20H760 M40 65H760 M40 110H760 M40 155H760 M40 200H760"></path></g>
+                <g class="axis-labels"><text x="0" y="24">{{index .AxisLabels 0}}</text><text x="9" y="69">{{index .AxisLabels 1}}</text><text x="9" y="114">{{index .AxisLabels 2}}</text><text x="9" y="159">{{index .AxisLabels 3}}</text><text x="23" y="204">{{index .AxisLabels 4}}</text></g>
+                <path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path>
+              </svg>
+              <div class="chart-labels"><span>{{(index .Points 0).Label}}</span><span>Most recent sample</span></div>
+              <details class="chart-details"><summary>View chart data</summary><div class="table-wrap"><table><thead><tr><th>Sample</th><th>Receive</th><th>Transmit</th></tr></thead><tbody>{{range .Points}}<tr><td>{{.Label}}</td><td>{{.RX}} {{$.ChartUnit}}</td><td>{{.TX}} {{$.ChartUnit}}</td></tr>{{end}}</tbody></table></div></details>
+              {{else}}<p class="empty">Throughput data unavailable</p>{{end}}
+            </div>{{end}}
           </section>
-          {{end}}
-          <section id="links" class="card" aria-labelledby="links-title">
-            <div class="card-heading"><h2 id="links-title"><a href="{{index .EvidenceLinks `/interfaces`}}">{{if .Shell.Live}}Interfaces{{else}}Links{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-            {{if .Links}}<ul class="link-list">{{range .Links}}<li><span><span class="link-dot {{if eq .State `Up`}}ok{{else}}unknown{{end}}">{{template "status-icon" .State}}<span class="sr-only">{{.State}}</span></span> <a href="{{index $.EvidenceLinks .Name}}"><strong>{{.Name}}</strong></a> <span class="muted">{{.Description}}</span></span>{{if or .TX .RX}}<span class="mono link-rate"><span class="btop-dir-tx">TX</span> {{.TX}} <span class="muted">/</span> <span class="btop-dir-rx">RX</span> {{.RX}}</span>{{end}}</li>{{end}}</ul>{{else}}<p class="empty">Link data unavailable</p>{{end}}
+
+          <section id="traffic" class="card overview-hosts" aria-labelledby="hosts-title">
+            <div class="card-heading"><h2 id="hosts-title"><a href="{{index .EvidenceLinks `/clients`}}">Hosts</a></h2></div>
+            {{with .HostSummary}}<p class="overview-primary">{{.}}</p>{{end}}
+            <h3>Top talkers</h3><p class="muted">{{if .HostSource}}{{.HostSource}}{{else}}Client accounting unavailable{{end}}</p>
+            {{if .Talkers}}<div class="table-wrap"><table><thead><tr><th>Host</th>{{if (index .Talkers 0).Flows}}<th>Flows</th>{{end}}{{if (index .Talkers 0).Received}}<th>Received</th><th>Sent</th>{{end}}</tr></thead>
+              <tbody>{{range .Talkers}}<tr><td><a href="{{index $.EvidenceLinks (printf `host:%s` .ID)}}">{{.Name}}</a>{{if ne .Name .Address}}<small>{{.Address}}</small>{{end}}</td>
+                {{with .Flows}}<td class="mono">{{.}}</td>{{end}}{{if .Received}}<td class="mono">{{.Received}}</td><td class="mono">{{.Sent}}</td>{{end}}</tr>{{end}}</tbody>
+            </table></div>{{end}}
+          </section>
+
+          <section id="links" class="card overview-links" aria-labelledby="links-title">
+            <div class="card-heading"><h2 id="links-title"><a href="{{index .EvidenceLinks `/interfaces`}}">Interfaces</a></h2><span class="source">{{if .Shell.Live}}Kernel{{else}}Fixture{{end}}</span></div>
+            {{if .Links}}<div class="table-wrap"><table><thead><tr><th>Interface</th><th>IP address</th><th>State/link</th><th>Link</th></tr></thead>
+              <tbody>{{range .Links}}<tr><th scope="row"><a class="mono" href="{{index $.EvidenceLinks (printf `iface:%s` .Name)}}">{{.Name}}</a>{{with .Parent}}<small>on {{.}}</small>{{end}}</th>
+                <td class="mono">{{if .Address}}{{.Address}}{{else}}—{{end}}</td><td><span class="mono">{{.SL}}</span> {{.State}}{{with .Fault}}<small class="overview-fault">{{.}}</small>{{end}}</td>
+                <td>{{if .Speed}}{{.Speed}}{{else}}—{{end}}</td></tr>{{end}}</tbody>
+            </table></div>{{else}}<p class="empty">Link data unavailable</p>{{end}}
+          </section>
+
+          <section id="events" class="card overview-log" aria-labelledby="events-title">
+            <div class="card-heading"><h2 id="events-title"><a href="{{index .EvidenceLinks `/logs`}}">Log</a></h2><span class="source">Recent events</span></div>
+            {{if .Events}}<ol>{{range .Events}}<li class="overview-event">
+              <div><time datetime="{{.DateTime}}">{{.Time}}</time> <span class="overview-severity">{{template "status-icon" .Status}} {{.Severity}}</span></div>
+              <a href="{{index $.EvidenceLinks (printf `event:%s` .ID)}}">{{.Kind}}</a>{{if ne .Object .Kind}} <span class="muted">{{.Object}}</span>{{end}}<p>{{.Description}}</p>
+            </li>{{end}}</ol>{{else}}<p class="empty">{{.EventsEmpty}}</p>{{end}}
           </section>
         </div>
-        {{if or (not .Shell.Live) .HasThroughput}}<section class="card chart-card" aria-labelledby="chart-title">
-          <div class="card-heading chart-heading"><div><h2 id="chart-title">{{if .Shell.Live}}Throughput · All interfaces{{else}}Throughput · WAN {{.WANName}}{{end}}</h2><p class="muted chart-subtitle">{{.RangeLabel}} · {{if .Shell.Live}}aggregate physical TX/RX stream{{else}}simulated samples{{end}}</p></div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Shell.Live}}
-          <vy-chart id="overview-total-chart" data-metric="iface:all" data-range="{{.RangeID}}" data-mode="btop" data-unit="bps" data-height="230">
-            <div class="vy-chart-skeleton" aria-hidden="true"></div>
-          </vy-chart>
-          {{else if .Points}}
-          <div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i class="legend-dot tx"></i> Transmit</span><span class="muted">{{.ChartUnit}}</span></div>
-          <svg class="chart" viewBox="0 0 800 220" role="img" aria-labelledby="chart-title chart-description">
-            <desc id="chart-description">{{if .Shell.Live}}Live{{else}}Simulated{{end}} throughput for {{.RangeLabel}}. Peak receive {{.PeakRX}} {{.ChartUnit}} and peak transmit {{.PeakTX}} {{.ChartUnit}}. Sample values follow the chart.</desc>
-            <g class="grid-lines"><path d="M40 20H760 M40 65H760 M40 110H760 M40 155H760 M40 200H760"></path></g>
-            <g class="axis-labels"><text x="0" y="24">{{index .AxisLabels 0}}</text><text x="9" y="69">{{index .AxisLabels 1}}</text><text x="9" y="114">{{index .AxisLabels 2}}</text><text x="9" y="159">{{index .AxisLabels 3}}</text><text x="23" y="204">{{index .AxisLabels 4}}</text></g>
-            <path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path>
-          </svg>
-          <div class="chart-labels"><span>{{(index .Points 0).Label}}</span><span>Most recent sample</span></div>
-          <details class="chart-details"><summary>View chart data</summary><div class="table-wrap"><table><thead><tr><th>Sample</th><th>Receive</th><th>Transmit</th></tr></thead><tbody>{{range .Points}}<tr><td>{{.Label}}</td><td>{{.RX}} {{$.ChartUnit}}</td><td>{{.TX}} {{$.ChartUnit}}</td></tr>{{end}}</tbody></table></div></details>
-          {{else}}<p class="empty">{{if .Shell.Live}}Collecting live samples…{{else}}Throughput data unavailable{{end}}</p>{{end}}
+        {{if .Roots}}<section class="card overview-roots" aria-labelledby="roots-title">
+          <div class="card-heading"><h2 id="roots-title">Configuration roots</h2></div>
+          <dl>{{range .Roots}}<div><dt><a class="mono" href="{{.Href}}">{{.Title}}</a></dt><dd>{{index $.RootDetails .Title}}</dd></div>{{end}}</dl>
         </section>{{end}}
-      </div>
-      {{if .KPIs}}<section id="resources" aria-labelledby="resources-title">
-        <div class="section-title"><h2 id="resources-title"><a href="{{index .EvidenceLinks `/system`}}">Resources &amp; status</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-        <div class="kpi-grid">{{range .KPIs}}<article class="card kpi status-{{.Status}}"><h3>{{.Name}}</h3><p class="kpi-value">{{.Value}}</p><p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else}}Unknown{{end}}</span></article>{{end}}</div>
-      </section>{{end}}
-      <div class="bottom-grid">
-        <section id="traffic" class="card" aria-labelledby="traffic-title">
-          <div class="card-heading"><h2 id="traffic-title"><a href="{{index .EvidenceLinks `/clients`}}">{{if .Shell.Live}}Top talkers{{else}}Top talkers · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Talkers}}<div class="table-wrap"><table><thead><tr><th>Client</th><th>Address</th><th>Received</th><th>Sent</th></tr></thead><tbody>{{range .Talkers}}<tr><td><strong>{{.Name}}</strong></td><td class="mono">{{.Address}}</td><td class="mono">{{.Received}}</td><td class="mono">{{.Sent}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{if .Shell.Live}}No active client flows observed yet.{{else}}Client data unavailable{{end}}</p>{{end}}
-        </section>
-        <section id="events" class="card" aria-labelledby="events-title">
-          <div class="card-heading"><h2 id="events-title"><a href="{{index .EvidenceLinks `/logs`}}">{{if .Shell.Live}}Recent events{{else}}Recent events · example{{end}}</a></h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span></div>
-          {{if .Events}}<ul class="event-list">{{range .Events}}<li><time>{{.Time}}</time><span class="event-dot {{.Status}}">{{template "status-icon" .Status}}<span class="sr-only">{{.Status}}</span></span><span><strong>{{.Kind}}</strong><small>{{.Description}}</small></span></li>{{end}}</ul>{{else}}<p class="empty">{{if .Shell.Live}}Journal collector not yet wired in live mode.{{else}}Event data unavailable{{end}}</p>{{end}}
-        </section>
       </div>
       <footer>{{.Shell.Footer}}</footer>
     </main>

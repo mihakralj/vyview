@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
 var ErrNotFound = errors.New("demo view not found")
@@ -21,12 +23,16 @@ type Provider interface {
 // ShellMeta allows a Provider (such as the live on-box adapter) to supply real router
 // identity and live mode chrome labels without breaking the default demo Fixtures.
 type ShellMeta struct {
-	Live        bool
-	Hostname    string
-	Footer      string
-	User        string
-	LogoutCSRF  string
-	HiddenPaths map[string]bool
+	Live         bool
+	Hostname     string
+	Footer       string
+	User         string
+	LogoutCSRF   string
+	HiddenPaths  map[string]bool
+	Config       *vyosconfig.Node
+	RuntimeRoots map[string]bool
+	Interfaces   map[string]bool
+	SelectedNode string
 }
 
 // MetaProvider is optionally implemented by live providers to customize shell chrome.
@@ -203,6 +209,7 @@ type NavSection struct {
 	Primary           bool // the displayed page is the section's own link target
 	Open              bool
 	Footer            bool
+	TreeRoot          bool
 	Items             []NavItem
 }
 
@@ -220,6 +227,11 @@ type Shell struct {
 	Rail                              []NavSection
 	Mobile                            []NavItem
 	SearchURL, Home                   string
+	TreeURL, ConfigureURL, OperateURL string
+	Node, ParentURL                   string
+	Configuring, MissingNode          bool
+	ConfigUnavailable                 bool
+	Tools, Branches, Views            []NavItem
 }
 
 func shell(path, heading, scenario, rangeID, theme string) Shell {
@@ -248,67 +260,8 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 		AssetVer:  assetVersion,
 		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
-	items := map[string]NavItem{}
-	for _, dest := range destinations {
-		if meta.HiddenPaths[dest.Path] {
-			continue
-		}
-		item := NavItem{dest.Title, viewURLMode(meta.Live, dest.Path, scenario, rangeID, "scoutTheme", theme), dest.Icon,
-			path == dest.Path || (dest.Path != "/" && strings.HasPrefix(path, dest.Path+"/"))}
-		items[dest.Path] = item
-	}
-	for _, entry := range mobileBar {
-		if item, ok := items[entry.Path]; ok {
-			item.Title = entry.Title
-			s.Mobile = append(s.Mobile, item)
-		}
-	}
-	for _, def := range railSections {
-		var views []NavItem
-		for _, viewPath := range def.Paths {
-			if item, ok := items[viewPath]; ok {
-				views = append(views, item)
-			}
-		}
-		if len(views) == 0 {
-			continue
-		}
-		section := NavSection{Title: def.Title, Href: views[0].Href, Icon: def.Icon, Primary: views[0].Current, Footer: def.Footer,
-			Items: views[1:]}
-		for _, view := range views {
-			section.Current = section.Current || view.Current
-		}
-		section.Open = section.Current
-		s.Rail = append(s.Rail, section)
-	}
-	s.Mobile = append(s.Mobile, NavItem{"More", s.SearchURL, "icon-logs", path == "/search"})
+	s.buildNavigation(path, meta)
 	return s
-}
-
-type railSection struct {
-	Title, Icon string
-	Paths       []string
-	Footer      bool
-}
-
-// railSections orders the rail by operator question (see docs/ui/information-architecture.md).
-// The first path is the section's landing view; later paths become its sub-views.
-var railSections = []railSection{
-	{Title: "Overview", Icon: "icon-overview", Paths: []string{"/", "/health"}},
-	{Title: "Internet", Icon: "icon-internet", Paths: []string{"/diagnostics"}},
-	{Title: "Clients", Icon: "icon-clients", Paths: []string{"/clients"}},
-	{Title: "Traffic", Icon: "icon-connections", Paths: []string{"/conntrack", "/qos"}},
-	{Title: "Security", Icon: "icon-firewall", Paths: []string{"/firewall"}},
-	{Title: "Services", Icon: "icon-services", Paths: []string{"/services", "/vpn/wireguard", "/routing"}},
-	{Title: "Network", Icon: "icon-ethernet", Paths: []string{"/interfaces", "/topology", "/dataplane"}},
-	{Title: "System", Icon: "icon-router", Paths: []string{"/system", "/config", "/logs", "/ai-diagnostics"}},
-	{Title: "Settings", Icon: "icon-settings", Paths: []string{"/settings"}, Footer: true},
-}
-
-// mobileBar is the fixed bottom navigation; More is appended by shellWithMeta.
-var mobileBar = []Destination{
-	{Path: "/", Title: "Overview"}, {Path: "/diagnostics", Title: "Internet"},
-	{Path: "/clients", Title: "Clients"}, {Path: "/logs", Title: "Events"},
 }
 
 var destinations = []Destination{
@@ -317,7 +270,7 @@ var destinations = []Destination{
 	{"/conntrack", "Conntrack & NAT", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
 	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {"/system", "System", "icon-router"},
 	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
-	{"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
+	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
 	{"/settings", "Settings", "icon-settings"},
 }
 
@@ -354,6 +307,7 @@ type Tab struct {
 type PageView struct {
 	Shell
 	Page
+	CLI                            cliView
 	TabID, Query, Sort, SelectedID string
 	Tabs                           []Tab
 	Records                        []RecordView
@@ -426,6 +380,12 @@ func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) str
 func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	scenario, rangeID, theme := shared.Scenario, shared.RangeID, shared.Theme
 	link := func(path string, pairs ...string) string {
+		if path == page.Path {
+			pairs = appendCLIScope(path, query, pairs)
+		}
+		if path == page.Path && query.Get("node") != "" && shared.Node != "" {
+			pairs = append(pairs, "node", shared.Node)
+		}
 		return viewURLMode(shared.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 	}
 	v := PageView{Shell: shared, Page: page, TabID: query.Get("tab"),

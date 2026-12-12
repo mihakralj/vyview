@@ -18,7 +18,20 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			return Page{}, ErrNotFound
 		}
 	} else {
-		page = fixturePages()[path]
+		pages := fixturePages()
+		if path == "/internet" {
+			page = pages["/diagnostics"]
+			page.Title, page.Description = "WAN", "Example uplink and scheduled reachability measurements."
+			o, err := Fixture(rangeID, scenario)
+			if err != nil {
+				return Page{}, err
+			}
+			page.Sections = append(page.Sections, Section{"link", "WAN link", []string{"RX", "TX"}, []Record{
+				row("uplink", o.WANName, o.WANState, "Default-route interface in the example topology.", "/interfaces/"+o.WANName, o.WANRX, o.WANTX),
+			}})
+		} else {
+			page = pages[path]
+		}
 	}
 	if page.Title == "" {
 		return Page{}, ErrNotFound
@@ -83,7 +96,7 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			})}
 			page.SplitMeters = map[string]*SplitMeter{
 				"offload": {
-					Title: "Offloaded vs. Software share",
+					Title:  "Offloaded vs. Software share",
 					LeftID: "hardware", LeftLabel: "Hardware share", LeftReading: "93.8%", LeftDetail: "hardware path",
 					RightID: "software", RightLabel: "Software share", RightReading: "6.2%", RightDetail: "kernel software",
 					LeftPct: 93.8,
@@ -295,6 +308,10 @@ func fixturePages() map[string]Page {
 				row("dhcp", "DHCP", "Warning", "Example LAN pool exceeds its warning threshold.", "/health", "233 / 256 leases"),
 				row("dns", "DNS", "Healthy", "Example resolver is responding.", "/logs", "2.4 ms median"),
 				row("ntp", "NTP", "Healthy", "Example synchronized clock; upstream 192.0.2.123.", "/config", "0.5 ms offset"),
+			}},
+			{"leases", "leases", []string{"Pool", "Address"}, []Record{
+				{ID: "lan-nas", Name: "nas-01", Status: "Active", Category: "LAN", Values: []string{"LAN", "192.0.2.20"}},
+				{ID: "iot-tv", Name: "tv-livingroom", Status: "Active", Category: "IoT", Values: []string{"IoT", "192.0.2.41"}},
 			}},
 		}},
 		"/diagnostics": {Title: "Diagnostics", Description: "Recorded example probes only; no commands or probes can be triggered.", Source: "Scheduled probe results", Sections: []Section{

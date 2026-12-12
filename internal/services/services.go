@@ -109,12 +109,19 @@ func ParseSystemctlServices(raw []byte) []UnitStatus {
 			continue
 		}
 		unit, active, sub := fields[0], fields[2], fields[3]
+		matchUnit := unit
+		if strings.HasPrefix(unit, "isc-kea-") {
+			matchUnit = strings.TrimPrefix(unit, "isc-")
+			if base, _, instance := strings.Cut(matchUnit, "@"); instance && strings.HasSuffix(matchUnit, ".service") {
+				matchUnit = base + ".service"
+			}
+		}
 		desc := ""
 		if len(fields) > 4 {
 			desc = strings.Join(fields[4:], " ")
 		}
 		for _, t := range trackedUnits {
-			if unit == t.prefix || strings.HasPrefix(unit, t.prefix) {
+			if strings.HasPrefix(matchUnit, t.prefix) {
 				out = append(out, UnitStatus{
 					Unit:        unit,
 					DisplayName: t.name,

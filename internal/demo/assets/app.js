@@ -22,17 +22,15 @@ if (railToggle) {
     event.preventDefault()
     toggleRail()
   })
-}
 
-document.addEventListener('keydown', (event) => {
-  if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return
-  const search = document.querySelector('form[role="search"] input[type="search"]')
-  const link = document.querySelector('[data-search-link]')
-  if (!search && !link) return
-  event.preventDefault()
-  if (search) search.focus()
-  else window.location.assign(link.href)
-})
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-open-tree]')
+    const sheet = document.querySelector('.tree-sheet')
+    if (!link || !sheet || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || typeof sheet.showModal !== 'function') return
+    event.preventDefault()
+    sheet.showModal()
+  })
+}
 
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-copy]')
@@ -235,6 +233,21 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
           railTemplate.innerHTML = payload.rail
           const nextNav = railTemplate.querySelector('.rail nav[aria-label="Main navigation"]')
           if (currentNav && nextNav) morphChildren(currentNav, nextNav)
+          const currentModes = document.querySelector('.rail-modes')
+          const nextModes = railTemplate.querySelector('.rail-modes')
+          if (currentModes && nextModes) morphChildren(currentModes, nextModes)
+        }
+        const sheet = document.querySelector('[data-tree-contents]')
+        if (sheet && typeof payload.tree === 'string') {
+          const next = document.createElement('div')
+          next.innerHTML = payload.tree
+          morphChildren(sheet, next)
+        }
+        const crumb = document.querySelector('.breadcrumb')
+        if (crumb && typeof payload.breadcrumb === 'string') {
+          const next = document.createElement('div')
+          next.innerHTML = payload.breadcrumb
+          morphChildren(crumb, next)
         }
         // Re-apply saved column visibility without re-binding listeners.
         const chooser = document.querySelector('[data-columns]')

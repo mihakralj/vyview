@@ -1,6 +1,6 @@
 # Configuration
 
-> **Primary Question:** *"How is the router configured right now, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Navigation:** Read-only `Configure` mode over the selected VyOS tree path; commit history maps to `system › commit` when supported · **Routes:** `/config`, `/config/history`
+> **Primary Question:** *"What configuration was saved, what changed in recent commits, and how does this map to familiar CLI syntax?"* · **Navigation:** Read-only `Configure` mode over the selected VyOS tree path · **Preview routes:** `/config`, `/config?node=…`, `/config?tab=history`
 
 ---
 
@@ -16,6 +16,8 @@ Server-redacted configuration inspector (config-as-code, strictly read-only in t
 ---
 
 ## Data Sources & Cadence
+
+The preview loads `/config/config.boot` as a **saved** snapshot. On a selected branch it shows the redacted `set` block and a JSON map of paths to values; this map is not native VyOS configuration JSON. It does not compare the running and saved configurations. If a selected branch disappears, the inspector shows its nearest saved parent.
 
 - **Running config & archive:** Watch `/config/archive/config.boot.N.gz` with `inotify`; read a direct running-config file only when its path and semantics are verified for the target release. Otherwise display the last-saved config and label it as such. Collectors never invoke `show configuration json` or another VyOS op-mode wrapper.
 - **Redaction:** Server-side across all 19 secret config path classes *before* indexing, search, rendering, or diffing (see [Security & MCP §4](../../architecture/security-and-mcp.md#4-server-side-secret-redaction--privacy)).

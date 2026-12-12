@@ -24,6 +24,8 @@
   {{if .Live}}<link rel="stylesheet" href="/assets/uplot.css?v={{.AssetVer}}">
   <script src="/assets/vy-chart.js?v={{.AssetVer}}" defer></script>{{end}}
   <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
+  <link rel="stylesheet" href="/assets/palette.css?v={{.AssetVer}}">
+  <script src="/assets/palette.js?v={{.AssetVer}}" defer></script>
   {{if eq .Heading "AI Diagnostics"}}<script src="/assets/ai.js?v={{.AssetVer}}" defer></script>{{end}}
 </head>
 <body{{if .Live}} data-live="true"{{end}}>
@@ -41,8 +43,9 @@
         <svg class="rail-icon icon-expand" aria-hidden="true"><use href="#icon-sidebar-expand"></use></svg>
       </button>
     </div>
+    <div class="rail-modes">{{template "mode-switch" .}}</div>
     <nav aria-label="Main navigation">
-      {{range .Rail}}{{if .Footer}}<span class="nav-divider" aria-hidden="true"></span>{{end}}
+      {{$rootShown := false}}{{range .Rail}}{{if and .TreeRoot (not $rootShown)}}<span class="nav-divider" aria-hidden="true"></span>{{$rootShown = true}}{{end}}{{if .Footer}}<span class="nav-divider" aria-hidden="true"></span>{{end}}
       <a href="{{.Href}}" title="{{.Title}}" {{if .Primary}}class="nav-active" aria-current="page"{{else if .Current}}class="nav-section-active"{{end}}>
         <span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#{{.Icon}}"></use></svg></span>
         <span class="nav-label">{{.Title}}</span>
@@ -51,14 +54,26 @@
     </nav>
   </aside>
 {{end}}
+{{define "mode-switch"}}<div class="mode-switch" role="group" aria-label="Router view">
+  <a href="{{.OperateURL}}" {{if not .Configuring}}aria-current="true"{{end}}>Operate</a>
+  <a href="{{.ConfigureURL}}" {{if .Configuring}}aria-current="true"{{end}} title="Inspect saved configuration (read-only)">Configure</a>
+</div>{{end}}
+{{define "breadcrumb"}}<span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <span>{{if .Configuring}}Configure{{else}}Operate{{end}}</span>{{if .Node}} <span aria-hidden="true">›</span> <code>{{.Node}}</code>{{end}} <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong>{{end}}
 {{define "topbar"}}<header class="topbar">
-  <div class="breadcrumb"><span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong></div>
+  <div class="breadcrumb">{{template "breadcrumb" .}}</div>
   <div class="top-actions"><a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a><span class="demo-badge{{if .Live}} live-badge{{end}} font-semibold" {{if .Live}}data-live-badge{{end}}>{{template "status-icon" "info"}} {{if .Live}}Live{{else}}Demo data{{end}}</span>{{if .User}}<span class="user-pill mono">{{.User}}</span>{{if .LogoutCSRF}}<form method="post" action="/logout" class="logout-form"><input type="hidden" name="csrf" value="{{.LogoutCSRF}}"><button type="submit" class="logout-btn">Sign out</button></form>{{end}}{{end}}</div>
 </header>{{end}}
 {{define "mobile"}}<nav class="mobile-nav" aria-label="Page navigation">
-  {{range .Mobile}}{{if ne .Title "More"}}<a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>{{.Title}}</a>{{end}}{{end}}
-  <a href="{{.SearchURL}}">More</a>
-</nav>{{end}}
+  {{range .Mobile}}<a href="{{.Href}}" {{if eq .Title "Tree"}}data-open-tree aria-haspopup="dialog"{{end}} {{if .Current}}aria-current="page"{{end}}>{{.Title}}</a>{{end}}
+</nav><dialog class="tree-sheet" aria-labelledby="sheet-title">
+  <div class="card-heading"><h2 id="sheet-title">Router tree</h2><form method="dialog"><button type="submit">Close</button></form></div>
+  <div data-tree-contents>{{template "tree-sheet-contents" .}}</div>
+</dialog>{{end}}
+{{define "tree-sheet-contents"}}{{template "mode-switch" .}}{{template "tree-index" .}}{{end}}
+{{define "tree-index"}}{{if .ConfigUnavailable}}<p class="muted">Saved configuration is unavailable. Only detected runtime views are listed.</p>{{end}}<ul class="tree-index" aria-label="Configuration roots">
+  {{range .Rail}}{{if .TreeRoot}}<li><a href="{{.Href}}"><code>{{.Title}}</code></a></li>{{end}}{{end}}
+</ul>
+<ul class="tree-index" aria-label="Dashboard tools">{{range .Tools}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>{{end}}
 {{define "state-inputs"}}
   <input type="hidden" name="range" value="{{.RangeID}}">
   <input type="hidden" name="scenario" value="{{.Scenario}}">

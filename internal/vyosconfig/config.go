@@ -49,6 +49,7 @@ func secretDigest(pathKey, rawVal string) string {
 type Node struct {
 	Name     string
 	Value    string // non-empty for leaf values
+	Block    bool
 	Redacted bool
 	hmacTag  string // per-boot keyed HMAC of raw secret for diff comparison only
 	Children []*Node
@@ -153,7 +154,7 @@ func Parse(text string) *Node {
 				displayName = tokens[0] + " " + RedactedValue
 				redacted = true
 			}
-			child := &Node{Name: displayName, Redacted: redacted, hmacTag: tag}
+			child := &Node{Name: displayName, Block: true, Redacted: redacted, hmacTag: tag}
 			parent.Children = append(parent.Children, child)
 			stack = append(stack, child)
 			continue

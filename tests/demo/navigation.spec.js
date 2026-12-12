@@ -1,34 +1,36 @@
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
 
-test('all dashboard destinations are reachable from the mobile page index', async ({ page }) => {
+test('mobile tree opens as a sheet and preserves the selected path across modes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'More' }).click()
-  const index = page.locator('.results a')
-  await expect(index).toHaveCount(18)
-  const urls = await index.evaluateAll((links) => links.map((link) => link.href))
-  for (const url of urls) {
-    expect((await page.goto(url)).status()).toBe(200)
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), url).toBe(true)
-  }
+  const tree = page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'Tree' })
+  await tree.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(tree).toBeFocused()
+  await tree.click()
+  await page.getByRole('dialog').getByRole('link', { name: 'interfaces' }).click()
+  await page.getByRole('main').getByRole('link', { name: 'ethernet eth0' }).click()
+  await page.getByRole('link', { name: 'Inspect configuration', exact: true }).click()
+  await expect(page.locator('.config-block').first()).toContainText('set interfaces ethernet eth0 address')
+  await page.getByRole('link', { name: 'View in Operate' }).click()
+  await expect(page.getByRole('main').getByRole('heading', { name: 'interfaces ethernet eth0' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
-test('rail groups views by operator question and opens only the active section', async ({ page }) => {
+test('rail places lenses before configured roots and opens the selected branch', async ({ page }) => {
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(rail.locator('> a').locator('.nav-label')).toHaveText(
-    ['Overview', 'Internet', 'Clients', 'Traffic', 'Security', 'Services', 'Network', 'System', 'Settings'])
+    ['Overview', 'WAN', 'Hosts', 'Log', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'Settings'])
   await expect(rail.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
-  await expect(rail.getByRole('link', { name: 'Health & Alerts' })).toBeVisible()
   await expect(rail.getByRole('link', { name: 'WireGuard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
 
   await page.goto('/vpn/wireguard')
-  await expect(rail.getByRole('link', { name: 'WireGuard' })).toHaveAttribute('aria-current', 'page')
-  await expect(rail.getByRole('link', { name: 'Services', exact: true })).not.toHaveAttribute('aria-current', 'page')
-  await expect(rail.getByRole('link', { name: 'Routing' })).toBeVisible()
+  await expect(rail.getByRole('link', { name: 'WireGuard', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(rail.getByRole('link', { name: 'Routing' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Health & Alerts' })).toHaveCount(0)
 })
 

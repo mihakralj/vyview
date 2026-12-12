@@ -14,6 +14,15 @@
       </div>
       {{if gt (len .Tabs) 1}}<nav class="tabs" aria-label="Section views">{{range .Tabs}}<a href="{{.Href}}" {{if
           .Current}}aria-current="page" {{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
+      {{if and (not .Options) .CLI.Note}}<details class="cli-reference">
+        <summary>CLI equivalent{{if .CLI.Commands}} · <code>{{index .CLI.Commands 0}}</code>{{end}}</summary>
+        <section aria-label="CLI equivalent">
+          {{range .CLI.Commands}}<div class="copy-row"><code><span aria-hidden="true">$ </span>{{.}}</code><button type="button" data-copy="{{.}}">Copy command</button></div>{{end}}
+          <p>{{.CLI.Note}} Source: {{.Source}}.</p>
+          {{if .CLI.Tabs}}<nav class="tabs" aria-label="CLI views">{{range .CLI.Tabs}}<a href="{{.Href}}"><code>{{.Title}}</code></a>{{end}}</nav>{{end}}
+          <span data-copy-status aria-live="polite"></span>
+        </section>
+      </details>{{end}}
       {{if .Options}}
       <section class="card">
         <h2>{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}</h2>
@@ -254,6 +263,7 @@
         <h2 id="lookup-title">Longest-prefix lookup</h2>
         <form class="filters" method="get" action="/routing">
           {{template "state-inputs" .Shell}}<input type="hidden" name="tab" value="routes">
+          {{if .CLI.ScopeKey}}<input type="hidden" name="{{.CLI.ScopeKey}}" value="{{.CLI.Scope}}">{{end}}
           <label>Destination address <input name="ip" value="{{.LookupIP}}" placeholder="192.0.2.20" required></label>
           <button type="submit">Look up</button>
         </form>
@@ -289,7 +299,7 @@
       {{if and (eq .Path `/config`) (eq .TabID `tree`) .ConfigTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
-          <h2 id="config-tree-title">Running configuration tree</h2>
+          <h2 id="config-tree-title">Saved configuration tree</h2>
           <span class="source">Server-redacted · read-only</span>
         </div>
         <div class="config-tree">
@@ -327,7 +337,9 @@
         {{end}}
         <form class="filters" action="{{.Path}}" method="get">
           {{template "state-inputs" .Shell}}
+          {{if .Node}}<input type="hidden" name="node" value="{{.Node}}">{{end}}
           <input type="hidden" name="tab" value="{{.TabID}}">
+          {{if .CLI.ScopeKey}}<input type="hidden" name="{{.CLI.ScopeKey}}" value="{{.CLI.Scope}}"><span>Showing {{.CLI.ScopeKey}} <code>{{.CLI.Scope}}</code></span>{{end}}
           {{if eq .Path `/interfaces`}}<input type="hidden" name="view" value="{{.ViewMode}}">{{end}}
           {{if .ZoneFilter}}<input type="hidden" name="zone" value="{{.ZoneFilter}}">{{end}}
           {{if .SelectedCategories}}<input type="hidden" name="types"
@@ -505,9 +517,7 @@
         {{end}}
         {{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No records
           match this view.{{end}}</p>{{end}}
-        {{if eq .Path `/interfaces`}}<p class="source-note">Fixture only · illustrative equivalents: ip -j -s link · ip
-          -j addr · ethtool · show interfaces. No live refresh.</p>
-        <p data-copy-status role="status"></p>{{end}}
+        {{if eq .Path `/interfaces`}}<p data-copy-status role="status"></p>{{end}}
       </section>
       {{if .ZoneRows}}<section class="card analytics" aria-labelledby="zone-title">
         <div class="card-heading">

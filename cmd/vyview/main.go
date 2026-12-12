@@ -103,6 +103,7 @@ func main() {
 		sampler.SampleOnce()
 		go sampler.Run(ctx)
 		prov := live.NewProviderWithHub(ringStore, hub)
+		prov.SampleInterval = sampler.Interval
 		diagCol := diag.NewCollector(ringStore)
 		prov.Diag = diagCol
 		go diagCol.Run(ctx)

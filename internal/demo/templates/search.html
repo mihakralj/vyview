@@ -5,15 +5,20 @@
   <div class="workspace">
     {{template "topbar" .Shell}}
     <main id="main" class="content">
-      <div class="page-heading"><div><h1>{{.Heading}}</h1><p>Find pages and fixture evidence by name, address or status.</p></div></div>
-      <section class="card">
-        <form action="/search" method="get" class="filters" role="search">
-          {{template "state-inputs" .Shell}}
-          <label>Search dashboard <input type="search" name="q" value="{{.Query}}" autofocus placeholder="Try eth0, WireGuard or r41"></label>
+      <div class="page-heading"><div><h1>{{.Heading}}</h1></div></div>
+      <section class="card palette" data-palette aria-label="Command palette">
+        <div class="card-heading"><h2>Command palette</h2><button type="button" data-palette-close hidden>Close</button></div>
+        <form class="filters" role="search" hidden>
+          <label>Search dashboard <input type="search" autocomplete="off" spellcheck="false" maxlength="512" placeholder="show interfaces" aria-describedby="palette-keys"></label>
           <button type="submit">Search</button>
         </form>
-        <h2>Results · {{len .Results}}</h2>
-        {{if .Results}}<ul class="results">{{range .Results}}<li><a href="{{.Href}}">{{.Title}}</a>{{if .Context}}<small>{{.Context}}</small>{{end}}</li>{{end}}</ul>{{else}}<p class="empty">No evidence matches your search.</p>{{end}}
+        <p id="palette-keys"><kbd>Tab</kbd> complete · <kbd>?</kbd> help · <kbd>↑</kbd> recall. Nothing is executed.</p>
+        <p class="source">{{.Palette.CLI.Message}}</p>
+        <noscript>Local commands require JavaScript. The page links below still work.</noscript>
+        <p data-palette-status role="status">Dashboard pages</p>
+        <ul class="results">{{range .Results}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>
+        <span data-copy-status aria-live="polite"></span>
+        <script type="application/json" data-palette-model>{{.Palette}}</script>
       </section>
     </main>
   </div>

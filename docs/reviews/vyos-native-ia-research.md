@@ -89,7 +89,7 @@ The synthesis is:
 - Keep symptom-first verdicts, device lookup, reachability attribution, capability gating, and source transparency.
 - Do not infer usability from either report alone; conduct operator testing after the tree is implemented.
 
-The prototype has not been migrated by this documentation change. Its prior eight-section rail and existing routes remain implementation facts until separately changed.
+The preview now uses the four lenses and configured tree. Existing operational routes remain available; the [migration status](../ui/information-architecture.md#5-evidence-and-migration-status) distinguishes implemented navigation from image-parity validation.
 
 ---
 

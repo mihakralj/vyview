@@ -60,6 +60,7 @@ func Handler() (http.Handler, error) {
 }
 
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
+	catalog := loadCatalog(provider)
 	tmpl, err := template.ParseFS(files, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -108,6 +109,19 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if mp, ok := provider.(MetaProvider); ok {
 			meta = mp.Meta(ctx)
 		}
+		if selection := strings.TrimSpace(q.Get("node")); selection != "" {
+			meta.SelectedNode = selection
+			if len(meta.SelectedNode) > 1024 {
+				return "", nil, "configuration path too long", nil
+			}
+			if reqPath != "/config" && reqPath != "/tree" && reqPath != "/search" {
+				expected, _, _ := strings.Cut(inferredNode(reqPath, configFor(meta)), " ")
+				given, _, _ := strings.Cut(meta.SelectedNode, " ")
+				if expected != given {
+					return "", nil, "configuration path does not belong to this view", nil
+				}
+			}
+		}
 		rangeID := q.Get("range")
 		if rangeID == "" {
 			if meta.Live {
@@ -138,63 +152,50 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if err != nil {
 				return "", nil, "", err
 			}
-			if data.WANName == "" {
-				data.WANName = "eth0"
-			}
-			if data.ChartUnit == "" {
-				data.ChartUnit = "Mb/s"
-			}
-			if data.AxisLabels[0] == "" {
-				data.AxisLabels = [5]string{"1,000", "750", "500", "250", "0"}
-			}
 			view := OverviewView{Overview: data, Shell: shellWithMeta("/", "Overview", scenario, rangeID, theme, meta), EvidenceLinks: make(map[string]string)}
 			view.Ranges = append([]RangeOption(nil), data.Ranges...)
 			for i := range data.Ranges {
 				view.Ranges[i].Href = viewURLMode(meta.Live, "/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
 			}
-			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/logs", "/interfaces/eth0"} {
-				view.EvidenceLinks[target] = viewURLMode(meta.Live, target, scenario, rangeID, "scoutTheme", theme)
+			evidence := func(path string, pairs ...string) string {
+				return viewURLMode(meta.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 			}
-			wanHref := "/interfaces"
-			if data.WANName != "" && data.WANName != "—" {
-				wanHref = "/interfaces/" + url.PathEscape(data.WANName)
+			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/internet", "/diagnostics", "/services", "/config", "/logs"} {
+				view.EvidenceLinks[target] = evidence(target)
 			}
-			view.EvidenceLinks["wan"] = viewURLMode(meta.Live, wanHref, scenario, rangeID, "scoutTheme", theme)
 			for _, link := range data.Links {
-				view.EvidenceLinks[link.Name] = viewURLMode(meta.Live, "/interfaces/"+url.PathEscape(link.Name), scenario, rangeID, "scoutTheme", theme)
+				view.EvidenceLinks["iface:"+link.Name] = evidence("/interfaces/" + url.PathEscape(link.Name))
+			}
+			for _, host := range data.Talkers {
+				view.EvidenceLinks["host:"+host.ID] = evidence("/clients", "tab", "talkers", "sel", host.ID) + "#details"
+			}
+			for _, event := range data.Events {
+				// Overview curates the last day's journal regardless of the chart range.
+				eventRange := rangeID
+				if meta.Live {
+					eventRange = "24h"
+				}
+				view.EvidenceLinks["event:"+event.ID] = viewURLMode(meta.Live, "/logs", scenario, eventRange, "tab", "events", "sel", event.ID, "scoutTheme", theme) + "#details"
+			}
+			for _, item := range view.Shell.Rail {
+				if item.TreeRoot && data.RootDetails[item.Title] != "" {
+					view.Roots = append(view.Roots, NavItem{Title: item.Title, Href: item.Href})
+				}
 			}
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {
-			query := strings.TrimSpace(q.Get("q"))
-			search := SearchView{Shell: shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), Query: query}
-			for _, destination := range destinations {
-				if meta.HiddenPaths[destination.Path] {
-					continue
-				}
-				if matches(query, destination.Title, destination.Path) {
-					search.Results = append(search.Results, SearchHit{destination.Title, "", viewURL(destination.Path, scenario, rangeID, "scoutTheme", theme)})
-				}
-				if destination.Path == "/" || destination.Path == "/ai-diagnostics" || query == "" {
-					continue
-				}
-				page, err := provider.Page(ctx, destination.Path, rangeID, scenario)
-				if errors.Is(err, ErrNotFound) {
-					continue
-				}
-				if err != nil {
-					return "", nil, "", err
-				}
-				for _, section := range page.Sections {
-					for _, record := range section.Records {
-						if record.matches(query) {
-							search.Results = append(search.Results, SearchHit{record.Name, page.Title + " / " + section.Title,
-								viewURL(destination.Path, scenario, rangeID, "tab", section.ID, "sel", record.ID, "scoutTheme", theme) + "#details"})
-						}
-					}
-				}
-			}
+			search := newSearchView(ctx, provider, shellWithMeta("/search", "Search & page index", scenario, rangeID, theme, meta), meta, catalog())
 			return "search.html", search, "", nil
+		}
+		if reqPath == "/tree" || (reqPath == "/config" && meta.SelectedNode != "") {
+			heading := "Configuration tree"
+			if reqPath == "/config" {
+				heading = "Configuration inspector"
+			}
+			shared := shellWithMeta(reqPath, heading, scenario, rangeID, theme, meta)
+			v, err := newBranchView(shared, meta)
+			return "tree.html", v, "", err
 		}
 		if reqPath == "/ai-diagnostics" {
 			return "ai.html", AIView{
@@ -207,12 +208,20 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return "", nil, "", err
 		}
 		page.Path = reqPath
+		if _, fixture := provider.(Fixtures); fixture && reqPath == "/logs" && scenario != "unavailable" {
+			page.Sections[1].Columns = []string{"Timestamp", "Object", "Detail"}
+			page.Sections[1].Records = TimelineRecords(fixtureOverviewEvents())
+		}
 		if sort := q.Get("sort"); sort != "" && sort != "name" && sort != "status" {
 			return "", nil, "unknown sort", nil
 		}
-		data, err := pageView(page, shellWithMeta(page.Path, page.Title, scenario, rangeID, theme, meta), q)
+		data, err := pageView(filterCLIPage(page, q), shellWithMeta(page.Path, page.Title, scenario, rangeID, theme, meta), q)
 		if err != nil {
 			return "", nil, "", err
+		}
+		data.CLI = cliEquivalent(data, catalog(), q)
+		if data.CLI.ScopeKey == "priority" {
+			data.Chart = nil // The unfiltered volume histogram does not describe this selection.
 		}
 		return "page.html", data, "", nil
 	}
@@ -407,6 +416,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				shared = view.Shell
 			case PageView:
 				shared = view.Shell
+			case branchView:
+				shared = view.Shell
 			default:
 				return nil, [32]byte{}, fmt.Errorf("unsupported streaming view %T", data)
 			}
@@ -414,10 +425,20 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
+			tree, err := renderBytes("tree-sheet-contents", shared)
+			if err != nil {
+				return nil, [32]byte{}, err
+			}
+			crumb, err := renderBytes("breadcrumb", shared)
+			if err != nil {
+				return nil, [32]byte{}, err
+			}
 			payload, err := json.Marshal(struct {
-				HTML string `json:"html"`
-				Rail string `json:"rail"`
-			}{HTML: string(frag), Rail: string(rail)})
+				HTML       string `json:"html"`
+				Rail       string `json:"rail"`
+				Tree       string `json:"tree"`
+				Breadcrumb string `json:"breadcrumb"`
+			}{HTML: string(frag), Rail: string(rail), Tree: string(tree), Breadcrumb: string(crumb)})
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
@@ -565,11 +586,4 @@ func extractMainInnerHTML(doc []byte) []byte {
 		return nil
 	}
 	return rest[:end]
-}
-
-type SearchHit struct{ Title, Context, Href string }
-type SearchView struct {
-	Shell
-	Query   string
-	Results []SearchHit
 }

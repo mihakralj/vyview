@@ -8,7 +8,7 @@ test('IBM Plex fonts load locally for text, labels, and monospaced values', asyn
   await page.goto('/')
   await page.evaluate(() => document.fonts.ready)
   await expect(page.locator('body')).toHaveCSS('font-family', /IBM Plex Sans/)
-  await expect(page.locator('.wan-address')).toHaveCSS('font-family', /IBM Plex Mono/)
+  await expect(page.locator('#wan').getByText('203.0.113.42', { exact: true })).toHaveCSS('font-family', /IBM Plex Mono/)
   await expect(page.locator('.axis-labels')).toHaveCSS('font-family', /IBM Plex Sans/)
   const fonts = await page.evaluate(async () => {
     const descriptors = [
@@ -25,5 +25,5 @@ test('IBM Plex fonts load locally for text, labels, and monospaced values', asyn
   })
   expect(fonts).toEqual([true, true, true, true, true])
   expect(fontResponses.length).toBeGreaterThanOrEqual(5)
-  expect(fontResponses.every((response) => response.ok() && new URL(response.url()).host === '127.0.0.1:18765')).toBe(true)
+  expect(fontResponses.every((response) => response.ok() && new URL(response.url()).origin === new URL(page.url()).origin)).toBe(true)
 })

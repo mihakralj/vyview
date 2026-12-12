@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 
 test('flat square surfaces and active indicators are consistent across views', async ({ page }) => {
   await page.goto('/')
-  for (const selector of ['.card', '.source', '.demo-badge', '.range', '.range a', '.rail nav a', '.brand-mark', '.state']) {
+  for (const selector of ['.card', '.source', '.demo-badge', '.range', '.range a', '.rail nav a', '.brand-mark', '.overview-verdict']) {
     await expect(page.locator(selector).first()).toHaveCSS('border-radius', '0px')
   }
   await expect(page.locator('.card').first()).toHaveCSS('box-shadow', 'none')

@@ -2,9 +2,12 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"math"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -28,15 +31,16 @@ import (
 // Provider adapts live router telemetry from a ring.Store into the read-only
 // demo.Provider, demo.MetaProvider, demo.StreamProvider, and demo.SeriesProvider contracts.
 type Provider struct {
-	store      *ring.Store
-	hub        *sse.Hub
-	Probe      *probe.Client
-	Diag       *diag.Collector
-	ConfigRoot fs.FS
-	PodmanSock string
-	JournalFn  func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
-	RoutingFn  func(ctx context.Context) (routing.Snapshot, error)
-	ServicesFn func(ctx context.Context) services.Snapshot
+	store          *ring.Store
+	hub            *sse.Hub
+	SampleInterval time.Duration
+	Probe          *probe.Client
+	Diag           *diag.Collector
+	ConfigRoot     fs.FS
+	PodmanSock     string
+	JournalFn      func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
+	RoutingFn      func(ctx context.Context) (routing.Snapshot, error)
+	ServicesFn     func(ctx context.Context) services.Snapshot
 
 	cacheMu          sync.Mutex
 	journalCache     map[string]cachedJournal
@@ -68,6 +72,9 @@ type Provider struct {
 	dpCachedAt       time.Time
 	hasDPCache       bool
 	modCache         map[string]cachedModule
+	poolConfig       string
+	poolCachedAt     time.Time
+	poolReadings     []services.DHCPPool
 }
 
 type cachedModule struct {
@@ -181,7 +188,24 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	hidden["/conntrack"] = !conntrack
 	hidden["/qos"] = !qos
 	hidden["/vpn/wireguard"] = !wireguard || len(wg.Interfaces) == 0
+	var config *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		config = cfg.Root
+	}
+	ifaces := make(map[string]bool, len(snap.Interfaces.Interfaces))
+	for _, iface := range snap.Interfaces.Interfaces {
+		if !iface.KernelInternal {
+			ifaces[iface.Name] = true
+		}
+	}
 	return demo.ShellMeta{
+		Config:     config,
+		Interfaces: ifaces,
+		RuntimeRoots: map[string]bool{
+			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
+			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
+			"system":     hasSnap || !hidden["/dataplane"] || conntrack,
+		},
 		Live:        true,
 		Hostname:    host,
 		Footer:      fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
@@ -195,11 +219,10 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	ranges := []demo.RangeOption{
 		{ID: "live", Label: "Live (5m)", Selected: rangeID == "live"},
 		{ID: "1h", Label: "1h", Selected: rangeID == "1h"},
-		{ID: "6h", Label: "6h", Selected: rangeID == "6h"},
 		{ID: "24h", Label: "24h", Selected: rangeID == "24h"},
-		{ID: "7d", Label: "7d", Selected: rangeID == "7d"},
-		{ID: "30d", Label: "30d", Selected: rangeID == "30d"},
-		{ID: "90d", Label: "90d", Selected: rangeID == "90d"},
+	}
+	if rangeID == "6h" || rangeID == "7d" || rangeID == "30d" || rangeID == "90d" {
+		ranges = append(ranges, demo.RangeOption{ID: rangeID, Label: rangeID, Selected: true})
 	}
 	rangeLabel := "Live (5m)"
 	for _, r := range ranges {
@@ -210,35 +233,54 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	}
 
 	snap, ok := p.store.Latest()
-	if !ok {
-		return demo.Overview{
-			Scenario:   scenario,
-			RangeID:    rangeID,
-			RangeLabel: rangeLabel,
-			Ranges:     ranges,
-			WANName:    "—",
-			WANState:   "Unknown",
-			WANAddress: "Collecting initial sample…",
-		}, nil
-	}
-
-	// Pick WAN interface from default route or fallback to first Up non-loopback interface.
-	wan := pickWAN(snap.Interfaces)
 	o := demo.Overview{
-		Scenario:   scenario,
-		RangeID:    rangeID,
-		RangeLabel: rangeLabel,
-		Ranges:     ranges,
-		WANName:    "—",
-		WANState:   "Unknown",
-		WANAddress: "No default route",
+		Scenario:    scenario,
+		RangeID:     rangeID,
+		RangeLabel:  rangeLabel,
+		Ranges:      ranges,
+		WANState:    "Unknown",
+		ConfigState: "Not compared",
+		RootDetails: make(map[string]string),
+		Verdict:     demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Waiting for a current router sample."},
+	}
+	cfg, hasConfig := p.loadConfigCached()
+	journal, hasJournal := p.loadJournalCached(ctx, "24h")
+	o.Events = curatedEvents(cfg, journal, 5)
+	o.EventsEmpty = "No dated events in the available sources."
+	if !hasConfig && !hasJournal {
+		o.EventsEmpty = "Journal and commit history unavailable."
+	}
+	o.Refreshed = demo.EvidenceTime(snap.Timestamp)
+	interval := p.SampleInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	stale := ok && time.Since(snap.Timestamp) > 2*interval
+	if stale {
+		snap = ring.Snapshot{}
+	}
+	o.PromptHost, o.Version, o.Kernel = snap.System.Hostname, snap.System.OSPrettyName, snap.System.Kernel
+	if snap.System.UptimeSeconds != nil {
+		o.Uptime = system.FormatUptime(*snap.System.UptimeSeconds)
+	}
+	// Only the interface named by the selected default route is WAN evidence.
+	var wan *collect.Interface
+	if dr := snap.Interfaces.DefaultRoute; dr != nil {
+		o.WANGateway = dr.Gateway
+		o.RootDetails["protocols"] = fmt.Sprintf("IPv%d default route · %s", dr.Family, dr.IfName)
+		for i := range snap.Interfaces.Interfaces {
+			if snap.Interfaces.Interfaces[i].Name == dr.IfName {
+				wan = &snap.Interfaces.Interfaces[i]
+				break
+			}
+		}
 	}
 	if wan != nil {
 		o.WANName = wan.Name
 		o.WANState = wan.State
 		if addr := firstAddrOfScope(wan.Addresses, "IPv4"); addr != nil {
 			o.WANAddress = addr.CIDR
-			if addr.Meta != "" {
+			if strings.HasPrefix(addr.Meta, "DHCP · ") {
 				o.WANLease = strings.TrimPrefix(addr.Meta, "DHCP · ")
 			}
 			if addr.Peer != "" && o.WANGateway == "" {
@@ -257,39 +299,10 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		if snap.Interfaces.DefaultRoute != nil && snap.Interfaces.DefaultRoute.Gateway != "" {
 			o.WANGateway = snap.Interfaces.DefaultRoute.Gateway
 		}
-	}
-
-	// Build live aggregate throughput chart (sum across all physical interfaces) from persisted T2 / RAM ring store.
-	rawPts := p.store.InterfaceSeriesRange("all", rangeID, 12)
-	o.HasThroughput = snap.HasThroughput
-	if o.HasThroughput && len(rawPts) >= 2 {
-		maxBps := 0.0
-		for _, pt := range rawPts {
-			maxBps = math.Max(maxBps, math.Max(pt.RxBps, pt.TxBps))
+		if r := snap.Rates[wan.Name]; r.HasRate && wan.LinkUp {
+			o.WANRX, o.WANTX = formatRate(r.RxBps), formatRate(r.TxBps)
+			o.HasThroughput = true
 		}
-		useKbps := maxBps < 1_000_000
-		scale := 1_000_000.0
-		o.ChartUnit = "Mb/s"
-		if useKbps {
-			scale = 1_000.0
-			o.ChartUnit = "kb/s"
-		}
-		pts := make([]demo.Point, len(rawPts))
-		peak := 0
-		for i, pt := range rawPts {
-			rxV := int(math.Round(pt.RxBps / scale))
-			txV := int(math.Round(pt.TxBps / scale))
-			pts[i] = demo.Point{Label: pt.Label, RX: rxV, TX: txV}
-			o.PeakRX = max(o.PeakRX, rxV)
-			o.PeakTX = max(o.PeakTX, txV)
-			peak = max(peak, rxV, txV)
-		}
-		ceil := niceCeiling(peak)
-		o.Points = pts
-		o.ChartMax = ceil
-		o.AxisLabels = axisLabels(ceil)
-		o.RXPath = demo.ChartPathWithMax(pts, true, ceil)
-		o.TXPath = demo.ChartPathWithMax(pts, false, ceil)
 	}
 
 	// All non-kernel, non-loopback interfaces in router order (no 6-link truncation).
@@ -306,49 +319,325 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		if desc == "" {
 			desc = iface.Kind
 		}
-		o.Links = append(o.Links, demo.Link{
+		link := demo.Link{
 			Name:        iface.Name,
 			Description: desc,
 			State:       iface.State,
 			Speed:       formatSpeedShort(iface.SpeedMbps),
 			RX:          rxStr,
 			TX:          txStr,
-		})
+			SL:          iface.SL, Parent: iface.Parent,
+		}
+		if len(iface.Addresses) > 0 {
+			link.Address = iface.Addresses[0].CIDR
+		}
+		if iface.HasStats {
+			link.Fault, _, _ = buildErrorNote(iface.Counters, snap.Rates[iface.Name])
+		}
+		o.Links = append(o.Links, link)
 	}
 
-	// Real KPI cards.
 	o.KPIs = buildOverviewKPIs(snap)
-	if alerts := activeAlerts(snap); len(alerts) > 0 {
-		o.Alert = fmt.Sprintf("%d active health notice(s): %s", len(alerts), alerts[0].Detail)
-	}
-	if p.Diag != nil {
-		ds := p.Diag.Latest()
-		if ds.HasRun && ds.Gateway.HasData {
-			gwVal := "Unreachable"
-			gwStatus := "warning"
-			if ds.Gateway.Reachable {
-				gwVal = fmt.Sprintf("%.1f ms", ds.Gateway.AvgMS)
-				if ds.Gateway.LossPct == 0 && ds.Gateway.AvgMS < 150 {
-					gwStatus = "ok"
-				}
-			}
-			o.WANLatency = gwVal
-			o.WANLoss = fmt.Sprintf("%.0f%%", ds.Gateway.LossPct)
-			det := fmt.Sprintf("%.0f%% loss", ds.Gateway.LossPct)
-			if ds.DNS.Reachable {
-				det += fmt.Sprintf(" · DNS %.1f ms", ds.DNS.AvgMS)
-			}
-			o.KPIs = append(o.KPIs, demo.KPI{
-				Name:   "Gateway RTT",
-				Value:  gwVal,
-				Detail: det,
-				Status: gwStatus,
-			})
+	var resources []string
+	for _, k := range o.KPIs {
+		switch k.Name {
+		case "CPU", "Memory", "Temperature", "Power":
+			resources = append(resources, k.Name+" "+k.Value)
+		case "Conntrack":
+			resources = append(resources, k.Name+" "+k.Value+" "+k.Detail)
+		case "Interfaces":
+			o.RootDetails["interfaces"] = k.Value + " links up"
 		}
 	}
-	o.Talkers = p.overviewTalkers(ctx, snap)
-	o.Events = p.overviewEvents(ctx)
+	o.RootDetails["system"] = strings.Join(resources, " · ")
+	if o.RootDetails["system"] == "" && o.Uptime != "" {
+		o.RootDetails["system"] = "Uptime " + o.Uptime
+	}
+	var d diag.Snapshot
+	if p.Diag != nil {
+		d = p.Diag.Latest()
+	}
+	overviewVerdict(&o, snap, d, time.Now())
+	if stale && o.Verdict.State == "Unknown" {
+		o.Verdict.Detail = "Router sample is stale. Current interface and resource readings are unavailable."
+	}
+	if hasConfig && cfg.Root != nil {
+		p.overviewConfigured(ctx, &o, cfg, snap)
+	}
+	p.overviewHosts(ctx, snap, &o)
 	return o, nil
+}
+
+func overviewChild(n *vyosconfig.Node, name string) *vyosconfig.Node {
+	if n != nil {
+		for _, c := range n.Children {
+			if c.Name == name {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg vyosconfig.Snapshot, snap ring.Snapshot) {
+	for _, root := range cfg.Root.Children {
+		if !root.Block || root.Redacted {
+			continue
+		}
+		if o.RootDetails[root.Name] == "" {
+			o.RootDetails[root.Name] = fmt.Sprintf("%d entries in saved configuration", len(root.Children))
+		}
+		switch root.Name {
+		case "service":
+			p.overviewServices(ctx, o, cfg, root)
+		case "high-availability":
+			var groups []string
+			for _, g := range services.CollectVRRP(cfg.Root, snap.Interfaces.Interfaces) {
+				// A locally bound VIP is observable; absence alone is not a BACKUP role.
+				if g.State == "MASTER" {
+					groups = append(groups, g.Name+": local VIP")
+				}
+			}
+			if len(groups) > 0 {
+				o.HA = strings.Join(groups, ", ")
+				o.RootDetails[root.Name] = o.HA
+			}
+		case "firewall":
+			rules, tables, _ := vyosconfig.ExtractFirewall(cfg.Root)
+			if len(rules) > 0 || len(tables) > 0 {
+				o.RootDetails[root.Name] = fmt.Sprintf("%d saved rules · %d flowtables", len(rules), len(tables))
+			}
+		case "protocols":
+			if overviewChild(root, "bgp") != nil || overviewChild(root, "bfd") != nil {
+				if s, found := p.loadRoutingCached(ctx); found && len(s.Neighbors) > 0 {
+					up := 0
+					for _, n := range s.Neighbors {
+						if strings.EqualFold(n.State, "established") || strings.EqualFold(n.State, "up") {
+							up++
+						}
+					}
+					o.RootDetails[root.Name] = fmt.Sprintf("%d of %d observed BGP/BFD peers established or up", up, len(s.Neighbors))
+				}
+			}
+		}
+	}
+}
+
+func (p *Provider) overviewServices(ctx context.Context, o *demo.Overview, cfg vyosconfig.Snapshot, svc *vyosconfig.Node) {
+	dhcp := overviewChild(svc, "dhcp-server")
+	checks := []struct {
+		node *vyosconfig.Node
+		unit string
+	}{
+		{dhcp, "Kea DHCPv4"}, {overviewChild(svc, "dhcpv6-server"), "Kea DHCPv6"},
+		{overviewChild(overviewChild(svc, "dns"), "forwarding"), "PowerDNS Recursor"},
+		{overviewChild(svc, "ntp"), "Chrony NTP"},
+	}
+	var evidence []string
+	var current *services.Snapshot
+	missing := false
+	failure := func(text, object string, t time.Time) {
+		if o.Verdict.State != "Down" {
+			o.Verdict.State, o.Verdict.Status = "Degraded", "warning"
+		}
+		o.Verdict.Detail = "Current evidence requires attention."
+		if len(o.Verdict.Reasons) < 3 {
+			o.Verdict.Reasons = append(o.Verdict.Reasons, demo.VerdictReason{Text: text, Object: object, Path: "/services", Observed: demo.EvidenceTime(t)})
+		}
+	}
+	for _, check := range checks {
+		if check.node == nil || overviewChild(check.node, "disable") != nil {
+			continue
+		}
+		if current == nil {
+			s := p.loadServicesCached(ctx)
+			current = &s
+		}
+		seen := false
+		for _, unit := range current.Units {
+			if unit.DisplayName != check.unit {
+				continue
+			}
+			seen = true
+			evidence = append(evidence, unit.Unit+": "+unit.Active)
+			if unit.Active == "failed" {
+				p.cacheMu.Lock()
+				observed := p.servicesCachedAt
+				p.cacheMu.Unlock()
+				failure("Configured service unit failed: "+unit.Unit, "service "+check.node.Name, observed)
+			} else if unit.Active != "active" {
+				missing = true
+			}
+		}
+		if !seen {
+			missing = true
+		}
+	}
+	if dhcp != nil && overviewChild(dhcp, "disable") == nil {
+		pools, at := p.overviewPools(cfg, dhcp)
+		if len(pools) == 0 {
+			missing = true
+		}
+		for _, pool := range pools {
+			label := fmt.Sprintf("%s DHCP pool %.1f%% (%d / %d)", pool.Network, pool.UtilizationPct, pool.ActiveLeases, pool.Capacity)
+			if pool.UtilizationPct > 90 {
+				failure(label, "service dhcp-server "+pool.Subnet, at)
+			}
+			evidence = append(evidence, label)
+		}
+	}
+	if len(evidence) > 0 {
+		o.RootDetails["service"] = strings.Join(evidence, " · ")
+	}
+	if missing && o.Verdict.State == "Healthy" {
+		o.Verdict = demo.Verdict{State: "Unknown", Status: "unknown", Detail: "WAN checks passed; configured service evidence is incomplete."}
+	}
+}
+
+// CollectDHCPPools also estimates capacity from subnet size and cannot distinguish
+// an empty lease database from a missing one. Neither is measured pool occupancy.
+func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node) ([]services.DHCPPool, time.Time) {
+	p.cacheMu.Lock()
+	if cfg.SetBlock == p.poolConfig && time.Since(p.poolCachedAt) < 30*time.Second {
+		pools, at := p.poolReadings, p.poolCachedAt
+		p.cacheMu.Unlock()
+		return pools, at
+	}
+	p.cacheMu.Unlock()
+	measured := map[string]bool{}
+	for _, nw := range dhcp.Children {
+		for _, sub := range nw.Children {
+			cidr, ok := strings.CutPrefix(sub.Name, "subnet ")
+			if !ok {
+				continue
+			}
+			var valid bool
+			for _, r := range sub.Children {
+				if !strings.HasPrefix(r.Name, "range ") {
+					continue
+				}
+				start, stop := overviewChild(r, "start"), overviewChild(r, "stop")
+				if start == nil || stop == nil {
+					valid = false
+					break
+				}
+				lo, e1 := netip.ParseAddr(start.Value)
+				hi, e2 := netip.ParseAddr(stop.Value)
+				if e1 != nil || e2 != nil || !lo.Is4() || !hi.Is4() || lo.Compare(hi) > 0 {
+					valid = false
+					break
+				}
+				valid = true
+			}
+			measured[strings.TrimPrefix(nw.Name, "shared-network-name ")+" "+cidr] = valid
+		}
+	}
+	now := time.Now()
+	var result []services.DHCPPool
+	for _, pool := range services.CollectDHCPPools(p.ConfigRoot, cfg.Root, now.Unix()) {
+		if measured[pool.Network+" "+pool.Subnet] && pool.ActiveLeases > 0 && pool.Capacity > 0 {
+			result = append(result, pool)
+		}
+	}
+	p.cacheMu.Lock()
+	p.poolReadings, p.poolConfig, p.poolCachedAt = result, cfg.SetBlock, now
+	p.cacheMu.Unlock()
+	return result, now
+}
+
+func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now time.Time) {
+	v := demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Current WAN, gateway, upstream and DNS evidence is needed."}
+	o.CheckState = "Not run"
+	reason := func(text, object, path string, at time.Time) {
+		if len(v.Reasons) < 3 {
+			v.Reasons = append(v.Reasons, demo.VerdictReason{Text: text, Object: object, Path: path, Observed: demo.EvidenceTime(at)})
+		}
+	}
+	if d.HasRun && !d.Timestamp.IsZero() && now.Sub(d.Timestamp) <= 30*time.Second {
+		o.CheckState = "Checked " + demo.EvidenceTime(d.Timestamp)
+		gw, up, dns := d.Gateway, d.Upstream, d.DNS
+		if gw.Target != o.WANGateway || o.WANGateway == "" {
+			gw.HasData = false
+		}
+		// If neither ICMP nor the TCP fallback produced a result, probeIP can
+		// carry a local execution error instead of parsed ICMP packet statistics.
+		for _, pr := range []*diag.ProbeResult{&gw, &up} {
+			if pr.Method == "ICMP" && !pr.Reachable && !strings.Contains(pr.Detail, "no echo replies received") {
+				pr.HasData = false
+			}
+		}
+		checkLevel := func(pr diag.ProbeResult) int {
+			if !pr.HasData {
+				return -1
+			}
+			if !pr.Reachable || pr.LossPct >= 20 || pr.AvgMS >= 500 {
+				return 2
+			}
+			if pr.LossPct >= 10 || pr.AvgMS >= 200 {
+				return 1
+			}
+			return 0
+		}
+		for _, c := range []struct {
+			name string
+			pr   diag.ProbeResult
+		}{{"Gateway", gw}, {"Upstream", up}, {"DNS", dns}} {
+			r := c.pr
+			if !r.HasData {
+				continue
+			}
+			value := "Unreachable"
+			if r.Reachable {
+				value = fmt.Sprintf("%.1f ms", r.AvgMS)
+			}
+			detail := strings.TrimSpace(r.Target + " · " + r.Method)
+			if r.Method == "ICMP" {
+				detail += fmt.Sprintf(" · %.0f%% loss", r.LossPct)
+			}
+			o.WANChecks = append(o.WANChecks, demo.KPI{Name: c.name, Value: value, Detail: detail})
+		}
+		gl, ul := checkLevel(gw), checkLevel(up)
+		if gl >= 1 || ul >= 1 {
+			v.Detail = "Reachability is not confirmed by two distinct targets."
+		}
+		if gl >= 1 && ul >= 1 && gw.Target != up.Target {
+			v.State, v.Status = "Degraded", "warning"
+			if gl == 2 && ul == 2 {
+				v.State, v.Status = "Down", "critical"
+			}
+			reason("Gateway and upstream reachability checks crossed their thresholds.", gw.Target+" / "+up.Target, "/diagnostics", d.Timestamp)
+		}
+		if dns.HasData && !dns.Reachable {
+			if v.State != "Down" {
+				v.State, v.Status = "Degraded", "warning"
+			}
+			reason("The scheduled DNS lookup failed.", dns.Target, "/diagnostics", d.Timestamp)
+		}
+		if gl == 0 && ul == 0 && gw.Target != up.Target && dns.HasData && dns.Reachable && o.WANState == "Up" {
+			v = demo.Verdict{State: "Healthy", Status: "ok", Detail: "WAN link, gateway, upstream and DNS checks passed."}
+		}
+	} else if d.HasRun {
+		o.CheckState = "Scheduled results stale"
+	}
+	if o.WANState == "Down" {
+		if v.State != "Down" {
+			v.State, v.Status = "Degraded", "warning"
+		}
+		reason("The default-route interface reports link down.", o.WANName, "/interfaces", snap.Timestamp)
+	}
+	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
+		pct := 100 * float64(ct.Count) / float64(ct.Max)
+		if pct > 90 {
+			if v.State != "Down" {
+				v.State, v.Status = "Degraded", "warning"
+			}
+			reason(fmt.Sprintf("Conntrack is %.1f%% full (%d / %d).", pct, ct.Count, ct.Max), "system conntrack", "/system", snap.Timestamp)
+		}
+	}
+	if len(v.Reasons) > 0 {
+		v.Detail = "Current evidence requires attention."
+	}
+	o.Verdict = v
 }
 
 func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page, error) {
@@ -401,6 +690,23 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return page, nil
 	case path == "/diagnostics":
 		return p.diagnosticsPage(rangeID, snap, hasSnap), nil
+	case path == "/internet":
+		page := p.diagnosticsPage(rangeID, snap, hasSnap)
+		page.Path, page.Title = path, "WAN"
+		page.Description = "Default-route uplink and scheduled gateway, DNS, and upstream checks."
+		page.Source = "Kernel default route and link counters; scheduled probes"
+		if hasSnap {
+			if wan := pickWAN(snap.Interfaces); wan != nil {
+				rx, tx := "Collecting…", "Collecting…"
+				if r := snap.Rates[wan.Name]; r.HasRate {
+					rx, tx = formatRate(r.RxBps), formatRate(r.TxBps)
+				}
+				page.Sections = append(page.Sections, demo.Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}, Records: []demo.Record{
+					{ID: "uplink", Name: wan.Name, Status: wan.State, Detail: "Kernel default-route interface.", Related: "/interfaces/" + url.PathEscape(wan.Name), Values: []string{rx, tx}},
+				}})
+			}
+		}
+		return page, nil
 	case path == "/settings":
 		return demo.Page{
 			Path:        "/settings",
@@ -1330,18 +1636,19 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
-	if p.hasConfigCache && time.Since(p.configCachedAt) < 5*time.Second {
-		return p.configCache, true
+	if time.Since(p.configCachedAt) < 5*time.Second {
+		return p.configCache, p.hasConfigCache
 	}
 	if p.ConfigRoot == nil {
 		return vyosconfig.Snapshot{}, false
 	}
 	snap, err := vyosconfig.LoadFromFS(p.ConfigRoot, -1)
+	p.configCachedAt = time.Now()
 	if err != nil {
-		return p.configCache, p.hasConfigCache
+		p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
+		return p.configCache, false
 	}
 	p.configCache = snap
-	p.configCachedAt = time.Now()
 	p.hasConfigCache = true
 	return snap, true
 }
@@ -1371,53 +1678,47 @@ func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.
 	return snap, true
 }
 
-func (p *Provider) overviewEvents(ctx context.Context) []demo.Event {
+func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []demo.Event {
 	var events []demo.Event
-	if cfg, ok := p.loadConfigCached(); ok && len(cfg.Commits) > 0 {
-		for _, c := range cfg.Commits {
-			if len(events) >= 2 {
-				break
-			}
-			desc := fmt.Sprintf("by %s via %s", c.User, c.Source)
-			if c.Comment != "" && c.Comment != "commit" {
-				desc += " · " + c.Comment
-			}
-			events = append(events, demo.Event{
-				Time:        c.Timestamp.Format("15:04"),
-				Kind:        "Commit " + c.Label,
-				Description: desc,
-				Status:      "info",
-			})
+	var other []demo.Event
+	for _, c := range cfg.Commits {
+		if c.Timestamp.IsZero() {
+			continue
+		}
+		desc := fmt.Sprintf("by %s via %s", c.User, c.Source)
+		if c.Comment != "" && c.Comment != "commit" {
+			desc += " · " + c.Comment
+		}
+		events = append(events, demo.Event{
+			At: c.Timestamp, ID: fmt.Sprintf("commit-%d", c.Timestamp.UnixNano()), Kind: "Commit " + c.Label, Description: desc,
+			Severity: "Info", Status: "info", Object: "config " + c.Label, Related: "/config",
+		})
+	}
+	for _, e := range journal.Entries {
+		if e.Priority > 6 || e.Timestamp.IsZero() {
+			continue
+		}
+		// Journal array indices change every time a new message arrives.
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%d\x00%s", e.Timestamp.UnixMicro(), e.Unit, e.Priority, e.Message)))
+		ev := demo.Event{At: e.Timestamp, ID: fmt.Sprintf("journal-%x", hash[:10]), Kind: e.Unit,
+			Description: e.Message, Severity: e.Severity, Status: e.Status, Object: e.Unit, Related: e.Related}
+		if e.Priority <= 4 {
+			events = append(events, ev)
+		} else {
+			other = append(other, ev)
 		}
 	}
-	if j, ok := p.loadJournalCached(ctx, "24h"); ok {
-		for _, e := range j.Entries {
-			if len(events) >= 5 {
-				break
-			}
-			if e.Priority > 5 && len(events) >= 3 {
-				continue
-			}
-			msg := e.Message
-			if len(msg) > 90 {
-				msg = msg[:87] + "..."
-			}
-			events = append(events, demo.Event{
-				Time:        e.ShortTime,
-				Kind:        e.Unit,
-				Description: msg,
-				Status:      e.Status,
-			})
-		}
+	if len(events) < 5 {
+		events = append(events, demo.RecentEvents(other, 5-len(events))...)
 	}
-	return events
+	return demo.RecentEvents(events, limit)
 }
 
 func (p *Provider) configPage() demo.Page {
 	page := demo.Page{
 		Path:        "/config",
 		Title:       "Configuration",
-		Description: "Server-redacted running configuration tree, set commands, two-revision diff, and commit history.",
+		Description: "Server-redacted saved configuration, set commands, two-revision diff, and commit history.",
 		Source:      "/config/config.boot & /config/archive",
 		Sections: []demo.Section{
 			{ID: "tree", Title: "Tree", Columns: []string{"Value"}},
@@ -1558,6 +1859,12 @@ func inferConfigLink(cfgPath string) string {
 }
 
 func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
+	jSnap, hasJournal := p.loadJournalCached(ctx, rangeID)
+	cfg, _ := p.loadConfigCached()
+	return journalView(jSnap, hasJournal, cfg)
+}
+
+func journalView(jSnap logs.Snapshot, hasJournal bool, cfg vyosconfig.Snapshot) demo.Page {
 	page := demo.Page{
 		Path:        "/logs",
 		Title:       "Logs & Events",
@@ -1569,7 +1876,6 @@ func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
 		},
 	}
 
-	jSnap, hasJournal := p.loadJournalCached(ctx, rangeID)
 	if hasJournal {
 		jRecords := make([]demo.Record, 0, len(jSnap.Entries))
 		for i, e := range jSnap.Entries {
@@ -1597,46 +1903,7 @@ func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
 		}
 	}
 
-	// Curated timeline: config commits + warning/error/critical journal entries.
-	var timeline []demo.Record
-	if cfg, ok := p.loadConfigCached(); ok {
-		for _, c := range cfg.Commits {
-			if len(timeline) >= 15 {
-				break
-			}
-			det := fmt.Sprintf("by %s via %s", c.User, c.Source)
-			if c.Comment != "" {
-				det += " · " + c.Comment
-			}
-			timeline = append(timeline, demo.Record{
-				ID:      "commit-" + c.Label,
-				Name:    "Commit " + c.Label,
-				Status:  "Info",
-				Detail:  det,
-				Related: "/config",
-				Values:  []string{c.TimeLabel, "Configuration", det},
-			})
-		}
-	}
-	if hasJournal {
-		for i, e := range jSnap.Entries {
-			if e.Priority > 4 {
-				continue
-			}
-			timeline = append(timeline, demo.Record{
-				ID:      fmt.Sprintf("evt-%d", i),
-				Name:    e.Unit,
-				Status:  e.Severity,
-				Detail:  e.Message,
-				Related: e.Related,
-				Values:  []string{e.TimeLabel, e.Severity, e.Message},
-			})
-			if len(timeline) >= 40 {
-				break
-			}
-		}
-	}
-	page.Sections[1].Records = timeline
+	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, jSnap, 40))
 	return page
 }
 
@@ -1686,6 +1953,10 @@ func (p *Provider) loadServicesCached(ctx context.Context) services.Snapshot {
 }
 
 func (p *Provider) routingPage(ctx context.Context) demo.Page {
+	return routingView(p.loadRoutingCached(ctx))
+}
+
+func routingView(rSnap routing.Snapshot, ok bool) demo.Page {
 	page := demo.Page{
 		Path:        "/routing",
 		Title:       "Routing",
@@ -1696,7 +1967,6 @@ func (p *Provider) routingPage(ctx context.Context) demo.Page {
 			{ID: "neighbors", Title: "Neighbors", Columns: []string{"Protocol", "ASN / Info", "Prefixes / Uptime"}},
 		},
 	}
-	rSnap, ok := p.loadRoutingCached(ctx)
 	if !ok {
 		page.Description = "FRR routing snapshot unavailable (requires frrvty group access to vtysh)."
 		return page
@@ -1771,19 +2041,30 @@ func (p *Provider) loadClientNamesCached() clients.NameMap {
 	return nm
 }
 
-func (p *Provider) overviewTalkers(ctx context.Context, snap ring.Snapshot) []demo.Talker {
+func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *demo.Overview) {
 	ct, ok := p.loadConntrackCached(ctx)
-	if !ok || len(ct.Talkers) == 0 {
-		return nil
+	if !ok {
+		o.HostSource = "Flow accounting unavailable"
+		if len(snap.Interfaces.Neighbors) > 0 {
+			o.HostSummary = fmt.Sprintf("%d neighbor entries · ARP/NDP", len(snap.Interfaces.Neighbors))
+		}
+		return
+	}
+	o.HostSummary = fmt.Sprintf("%d active clients · conntrack endpoints", len(ct.Talkers))
+	if ct.AcctEnabled {
+		o.HostSource = "Byte totals for currently tracked flows"
+	} else {
+		o.HostSource = "Flow counts only · byte accounting disabled"
+	}
+	if len(ct.Talkers) == 0 {
+		return
 	}
 	names := p.loadClientNamesCached()
 	neighByIP := make(map[string]collect.Neighbor, len(snap.Interfaces.Neighbors))
 	for _, n := range snap.Interfaces.Neighbors {
 		neighByIP[n.IP] = n
 	}
-	limit := min(len(ct.Talkers), 6)
-	out := make([]demo.Talker, 0, limit)
-	for _, tk := range ct.Talkers[:limit] {
+	for _, tk := range ct.Talkers[:min(len(ct.Talkers), 5)] {
 		var mac string
 		if n, ok := neighByIP[tk.IP]; ok {
 			mac = n.MAC
@@ -1796,21 +2077,15 @@ func (p *Provider) overviewTalkers(ctx context.Context, snap ring.Snapshot) []de
 		if ct.AcctEnabled {
 			recv = formatBytes(tk.RxBytes)
 			sent = formatBytes(tk.TxBytes)
-		} else {
-			recv = fmt.Sprintf("%d flows", tk.Flows)
-			sent = tk.Protocols
-			if sent == "" {
-				sent = "—"
-			}
 		}
-		out = append(out, demo.Talker{
+		o.Talkers = append(o.Talkers, demo.Talker{
+			ID: "host-" + tk.IP, Flows: fmt.Sprint(tk.Flows),
 			Name:     host,
 			Address:  tk.IP,
 			Received: recv,
 			Sent:     sent,
 		})
 	}
-	return out
 }
 
 func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
@@ -1851,7 +2126,7 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 				{Name: "Known neighbors", Value: fmt.Sprintf("%d", len(neighByIP)), Detail: "ARP / NDP cache", Status: "ok"},
 			},
 		}
-		for i, tk := range ct.Talkers {
+		for _, tk := range ct.Talkers {
 			var ifaceName, mac string
 			if n, ok := neighByIP[tk.IP]; ok {
 				ifaceName = n.IfName
@@ -1888,7 +2163,7 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 				det += " Name via " + hostSrc + "."
 			}
 			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-				ID:      fmt.Sprintf("talker-%d", i),
+				ID:      "host-" + tk.IP,
 				Name:    displayName,
 				Status:  "Active",
 				Detail:  det,
@@ -2527,6 +2802,10 @@ func populateLiveZoneMatrix(page *demo.Page, zones []vyosconfig.FirewallZone, ba
 }
 
 func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
+	return conntrackView(p.loadConntrackCached(ctx))
+}
+
+func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	page := demo.Page{
 		Path:        "/conntrack",
 		Title:       "Conntrack & NAT",
@@ -2536,7 +2815,6 @@ func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
 			{ID: "flows", Title: "Active flows", Columns: []string{"Protocol", "Source", "Destination", "NAT", "Path"}},
 		},
 	}
-	ct, ok := p.loadConntrackCached(ctx)
 	if !ok {
 		page.Description = "Conntrack table unavailable (start vyview-probe service for CAP_NET_ADMIN read access)."
 		page.Source = "vyview-probe offline"
@@ -2615,6 +2893,10 @@ func (p *Provider) qosPage(ctx context.Context) demo.Page {
 }
 
 func (p *Provider) wireguardPage(ctx context.Context) demo.Page {
+	return wireguardView(p.loadWGCached(ctx))
+}
+
+func wireguardView(wg probe.WGSnapshot, ok bool) demo.Page {
 	page := demo.Page{
 		Path:        "/vpn/wireguard",
 		Title:       "WireGuard",
@@ -2625,7 +2907,6 @@ func (p *Provider) wireguardPage(ctx context.Context) demo.Page {
 			{ID: "tunnels", Title: "Tunnels", Columns: []string{"Public key", "Listen port", "Peers"}},
 		},
 	}
-	wg, ok := p.loadWGCached(ctx)
 	if !ok {
 		page.Description = "WireGuard probe unavailable (start vyview-probe service)."
 		page.Source = "vyview-probe offline"
@@ -2997,7 +3278,7 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 	if hasSnap {
 		wan = pickWAN(snap.Interfaces)
 	}
-	linkStatus, linkReading, linkDetail, linkTarget := "Warning", "No WAN link", "No active non-loopback interface detected.", "—"
+	linkStatus, linkReading, linkDetail, linkTarget := "Unknown", "Not observed", "No default-route interface in the latest sample.", "—"
 	if wan != nil {
 		linkTarget = wan.Name
 		if wan.LinkUp {
@@ -3155,12 +3436,6 @@ func pickWAN(snap collect.InterfaceSnapshot) *collect.Interface {
 			if snap.Interfaces[i].Name == snap.DefaultRoute.IfName {
 				return &snap.Interfaces[i]
 			}
-		}
-	}
-	for i := range snap.Interfaces {
-		it := &snap.Interfaces[i]
-		if !it.KernelInternal && it.Kind != "Loopback" && it.LinkUp && len(it.Addresses) > 0 {
-			return it
 		}
 	}
 	return nil
@@ -3381,14 +3656,4 @@ func niceCeiling(peak int) int {
 		}
 	}
 	return ((peak + 9999) / 10000) * 10000
-}
-
-func axisLabels(ceil int) [5]string {
-	return [5]string{
-		formatCount(uint64(ceil)),
-		formatCount(uint64(ceil * 3 / 4)),
-		formatCount(uint64(ceil / 2)),
-		formatCount(uint64(ceil / 4)),
-		"0",
-	}
 }

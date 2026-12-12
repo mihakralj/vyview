@@ -6,14 +6,15 @@
 
 ## Route Map
 
-This is the current HTTP route contract, not the target navigation taxonomy. The `WAN`, `Hosts`, and `Log` lenses may map to the existing `/internet`, `/clients`, `/logs`, and `/events` routes; the VyOS-native navigation proposal does not add server endpoints or change these paths by itself.
+The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, respectively. `/events` is the event stream, not the human-readable Log page. The route map includes both implemented endpoints and planned detail views.
 
 ### Data-Plane Routes (`GET` / `HEAD` Only)
 
 | Route | View / Endpoint |
 | --- | --- |
 | `/` | Overview (and `?kiosk=1`) |
-| `/internet`, `/internet/{subview}` *(target)* | WAN lens: `reachability`, `usage`, `outages`, `ip`, `speedtests`, `link`; the prototype lands on `/diagnostics` |
+| `/internet` | WAN lens: scheduled probes and default-route link measurements. Dedicated `/internet/{subview}` paths for usage, outages, public IP and speed tests are targets. |
+| `/tree?node=…`, `/config?node=…` | Operate and inspect the same configured branch; Configure exposes only redacted saved data. |
 | `/health` | Health & Alerts + Read-Only Security Check (`?tab=security`) |
 | `/interfaces`, `/interfaces/{name}` | Interfaces 3-layer list & per-interface detail (`?tab=overview\|counters\|optics\|addresses\|queues\|config`) |
 | `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)*, `/conntrack` | Clients (All Devices, `new`, `top`, `usage`), client/OT asset detail, virtualized Conntrack & NAT table |
@@ -27,7 +28,7 @@ This is the current HTTP route contract, not the target navigation taxonomy. The
 | `/acceleration`, `/acceleration/{group}/{module}` | Capability-detected Dataplane / Acceleration tree (`summary`, `forwarding/ask2\|vpp\|flowtable\|af_xdp`, `crypto/caam\|qat`, `other`) |
 | `/system`, `/system/{subview}` | Resources, thermals, Storage & images, processes, units, kernel/IRQs, self-health |
 | `/config`, `/config/history` | Redacted config tree, `set` block, JSON, two-revision diff, commit history |
-| `/logs`, `/events` | Severity histogram, journal tail, curated 30 d event timeline |
+| `/logs` | Journal and curated event views; retention depends on the available sources. |
 | `/diagnostics` | Step-by-step WAN connectivity chain & scheduled probe trends |
 | `/ai-diagnostics`, `/api/ai/context` | Advisory AI review page and minimized on-demand context |
 | `/settings` | Local UI preferences, units, timezone, retention & MCP read-only status |
