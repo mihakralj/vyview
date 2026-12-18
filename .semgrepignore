@@ -1,0 +1,10 @@
+# Third-party agent skills and generated/vendored artifacts are outside vyview's
+# runtime and CI scope; excluding them keeps Semgrep and SonarQube SARIF import clean.
+.agents/
+.tools/
+dist/
+node_modules/
+internal/demo/assets/vy-chart.js
+internal/demo/assets/utilities.css
+internal/demo/assets/uplot.css
+internal/demo/templates/icons.html
