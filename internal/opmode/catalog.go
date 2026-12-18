@@ -56,26 +56,26 @@ func Load(root fs.FS) Catalog {
 				if !(name == "monitor/log" && errors.Is(err, fs.ErrNotExist)) {
 					partial = true
 				}
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			if d.Type()&fs.ModeSymlink != 0 {
 				partial = true
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			if d.IsDir() {
 				if len(name) > 512 || (!token.MatchString(d.Name()) && d.Name() != "node.tag") {
 					partial = true
 					return fs.SkipDir
 				}
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			if d.Name() != "node.def" {
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			info, err := d.Info()
 			if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
 				partial = true
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			bytesRead += info.Size()
 			if bytesRead > 32<<20 {
@@ -85,7 +85,7 @@ func Load(root fs.FS) Catalog {
 			n, ok := readNode(root, name)
 			if !ok {
 				partial = true
-				return nil
+				return nil //nolint:nilerr // partial=true records skipped entry without aborting walk
 			}
 			key := strings.ReplaceAll(path.Dir(name), "/", " ")
 			c.Nodes[key] = n
@@ -111,7 +111,7 @@ func readNode(root fs.FS, name string) (Node, bool) {
 	if err != nil {
 		return Node{}, false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, (64<<10)+1))
 	if err != nil || len(b) > 64<<10 {
 		return Node{}, false

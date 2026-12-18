@@ -160,7 +160,7 @@ func selectedMeasurements(cfg Config) ([]Measurement, error) {
 
 func scheduleTotals(measurements []Measurement) (download, upload uint64, idle, downloads, uploads int, err error) {
 	for _, measurement := range measurements {
-		count := uint64(measurement.Count)
+		count := uint64(max(measurement.Count, 0))
 		parallel := measurement.Parallel
 		if parallel == 0 {
 			parallel = 1

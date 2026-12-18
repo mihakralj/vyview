@@ -165,7 +165,7 @@ func ParseLinks(buf []byte) []Interface {
 			continue
 		}
 		arpType := binary.LittleEndian.Uint16(msg.payload[2:4])
-		index := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8])))
+		index := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8]))) //nolint:gosec // G115: Linux rtnetlink ifi_index is signed int32 on the wire
 		flags := binary.LittleEndian.Uint32(msg.payload[8:12])
 
 		iface := Interface{

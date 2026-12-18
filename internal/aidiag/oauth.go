@@ -115,7 +115,7 @@ func NewAccounts(cfg AccountsConfig) *Accounts {
 		}
 	}
 	if cfg.OpenAI == (OpenAIEndpoints{}) {
-		cfg.OpenAI = OpenAIEndpoints{
+		cfg.OpenAI = OpenAIEndpoints{ //nolint:gosec // G101: public OAuth2 endpoint URLs, not credentials
 			Issuer:    "https://auth.openai.com",
 			Authorize: "https://auth.openai.com/api/accounts/authorize",
 			Token:     "https://auth.openai.com/api/accounts/oauth/token",
@@ -125,7 +125,7 @@ func NewAccounts(cfg AccountsConfig) *Accounts {
 		}
 	}
 	if cfg.Google == (GoogleEndpoints{}) {
-		cfg.Google = GoogleEndpoints{
+		cfg.Google = GoogleEndpoints{ //nolint:gosec // G101: public OAuth2 endpoint URLs, not credentials
 			Authorize: "https://accounts.google.com/o/oauth2/v2/auth",
 			Token:     "https://oauth2.googleapis.com/token",
 			Revoke:    "https://oauth2.googleapis.com/revoke",
@@ -181,7 +181,7 @@ func HostIDFromMachineID(machineID string) string {
 
 // HostIDFromFile reads a machine-id file such as /etc/machine-id.
 func HostIDFromFile(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: operator-configured machine-id file path
 	if err != nil {
 		return ""
 	}
@@ -561,7 +561,7 @@ func (a *Accounts) verifyIDToken(ctx context.Context, raw, clientID, nonce strin
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var keys jose.JSONWebKeySet
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&keys) != nil {
 		return "", errors.New("JWKS unavailable")
@@ -688,7 +688,7 @@ func LoadGoogleClient(path, project string) (*GoogleClient, error) {
 	if !googleProject.MatchString(project) {
 		return nil, errors.New("set -ai-gemini-project to a valid Google Cloud project ID")
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: operator-configured OAuth client JSON path
 	if err != nil {
 		return nil, err
 	}

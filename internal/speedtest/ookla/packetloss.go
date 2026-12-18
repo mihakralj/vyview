@@ -344,7 +344,8 @@ func (p *packetLossSession) receiveLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
 			}
 			p.setError(err)

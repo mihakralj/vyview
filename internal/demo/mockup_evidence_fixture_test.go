@@ -8,28 +8,31 @@ import (
 func firewallZones(p *Page) {
 	p.ZoneNames = []string{"LAN", "IoT", "Guest", "WAN", "VPN", "LOCAL"}
 	type example struct {
-		from, to, action string
-		exceptions       int
+		from, to             string
+		v4Action             string
+		v4Exceptions         int
+		v6Action             string
+		v6Exceptions         int
 	}
 	examples := []example{
-		{"LAN", "IoT", "accept", 0}, {"LAN", "Guest", "drop", 0}, {"LAN", "WAN", "accept", 0}, {"LAN", "VPN", "accept", 0}, {"LAN", "LOCAL", "mixed", 6},
-		{"IoT", "LAN", "drop", 2}, {"IoT", "Guest", "drop", 0}, {"IoT", "WAN", "mixed", 4}, {"IoT", "VPN", "drop", 0}, {"IoT", "LOCAL", "mixed", 3},
-		{"Guest", "LAN", "reject", 1}, {"Guest", "IoT", "drop", 0}, {"Guest", "WAN", "accept", 0}, {"Guest", "VPN", "drop", 0}, {"Guest", "LOCAL", "mixed", 2},
-		{"WAN", "LAN", "mixed", 2}, {"WAN", "IoT", "drop", 0}, {"WAN", "Guest", "drop", 0}, {"WAN", "VPN", "drop", 0}, {"WAN", "LOCAL", "mixed", 5},
-		{"VPN", "LAN", "accept", 1}, {"VPN", "IoT", "mixed", 2}, {"VPN", "Guest", "drop", 0}, {"VPN", "WAN", "accept", 0}, {"VPN", "LOCAL", "mixed", 3},
+		{"LAN", "IoT", "accept", 0, "accept", 0}, {"LAN", "Guest", "drop", 0, "drop", 0}, {"LAN", "WAN", "accept", 0, "accept", 0}, {"LAN", "VPN", "accept", 0, "drop", 0}, {"LAN", "LOCAL", "mixed", 6, "mixed", 3},
+		{"IoT", "LAN", "drop", 2, "drop", 1}, {"IoT", "Guest", "drop", 0, "drop", 0}, {"IoT", "WAN", "mixed", 4, "drop", 0}, {"IoT", "VPN", "drop", 0, "drop", 0}, {"IoT", "LOCAL", "mixed", 3, "mixed", 2},
+		{"Guest", "LAN", "reject", 1, "drop", 0}, {"Guest", "IoT", "drop", 0, "drop", 0}, {"Guest", "WAN", "accept", 0, "accept", 0}, {"Guest", "VPN", "drop", 0, "drop", 0}, {"Guest", "LOCAL", "mixed", 2, "mixed", 1},
+		{"WAN", "LAN", "mixed", 2, "drop", 0}, {"WAN", "IoT", "drop", 0, "drop", 0}, {"WAN", "Guest", "drop", 0, "drop", 0}, {"WAN", "VPN", "drop", 0, "drop", 0}, {"WAN", "LOCAL", "mixed", 5, "mixed", 4},
+		{"VPN", "LAN", "accept", 1, "accept", 0}, {"VPN", "IoT", "mixed", 2, "drop", 0}, {"VPN", "Guest", "drop", 0, "drop", 0}, {"VPN", "WAN", "accept", 0, "accept", 0}, {"VPN", "LOCAL", "mixed", 3, "mixed", 2},
 	}
-	for _, e := range examples {
-		policy := ZonePolicy{From: e.from, To: e.to, Action: e.action}
-		for i := 0; i <= e.exceptions; i++ {
-			id := fmt.Sprintf("zone-%s-%s-%d", strings.ToLower(e.from), strings.ToLower(e.to), i)
-			name := e.from + " → " + e.to + " · default"
+	addFamily := func(from, to, family, famLabel, polAction string, exceptions int) {
+		policy := ZonePolicy{From: from, To: to, Family: family, Action: polAction}
+		for i := 0; i <= exceptions; i++ {
+			id := fmt.Sprintf("zone-%s-%s-%s-%d", strings.ToLower(from), strings.ToLower(to), family, i)
+			name := fmt.Sprintf("%s → %s · %s · default", from, to, famLabel)
 			match := "default policy"
-			action := e.action
+			action := polAction
 			if action == "mixed" {
 				action = "drop"
 			}
 			if i > 0 {
-				name = fmt.Sprintf("%s → %s · exception %d", e.from, e.to, i)
+				name = fmt.Sprintf("%s → %s · %s · exception %d", from, to, famLabel, i)
 				match = "illustrative exception"
 				if action == "accept" {
 					action = "drop"
@@ -38,11 +41,15 @@ func firewallZones(p *Page) {
 				}
 			}
 			policy.RuleIDs = append(policy.RuleIDs, id)
-			record := row(id, name, "Example", "Placeholder zone policy evidence; no match details or router configuration were read.", "", e.from+" → "+e.to, match, action, "—", "—")
+			record := row(id, name, "Example", "Placeholder zone policy evidence; no match details or router configuration were read.", "", famLabel+" "+from+" → "+to, match, action, "—", "—")
 			record.Category = "zone-policy"
 			p.Sections[1].Records = append(p.Sections[1].Records, record)
 		}
 		p.ZonePolicies = append(p.ZonePolicies, policy)
+	}
+	for _, e := range examples {
+		addFamily(e.from, e.to, "ipv4", "IPv4", e.v4Action, e.v4Exceptions)
+		addFamily(e.from, e.to, "ipv6", "IPv6", e.v6Action, e.v6Exceptions)
 	}
 }
 

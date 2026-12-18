@@ -19,9 +19,9 @@ type peerCredListener struct {
 }
 
 func wrapProbePeerCheck(ln net.Listener, explicit []uint32) net.Listener {
-	allowed := map[uint32]struct{}{
-		0:                    {},
-		uint32(os.Geteuid()): {},
+	allowed := map[uint32]struct{}{0: {}}
+	if euid := os.Geteuid(); euid >= 0 {
+		allowed[uint32(euid)] = struct{}{} //nolint:gosec // G115: POSIX UID fits in uint32
 	}
 	if len(explicit) > 0 {
 		allowed = make(map[uint32]struct{}, len(explicit))
@@ -78,7 +78,7 @@ func lookupUID(username string) (uint32, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		parts := strings.Split(sc.Text(), ":")

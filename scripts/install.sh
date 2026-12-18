@@ -332,12 +332,10 @@ download_release_binary() {
       -H "Accept: application/vnd.github+json" \
       "$api_url" -o "$meta" || die "Failed to fetch release metadata from $api_url"
 
-    local asset_url sums_url resolved_tag
+    local asset_url sums_url
     if command -v python3 >/dev/null 2>&1; then
       asset_url="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); a=[x["url"] for x in r.get("assets",[]) if x["name"]==sys.argv[2]]; print(a[0] if a else "")' "$meta" "$asset")"
       sums_url="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); a=[x["url"] for x in r.get("assets",[]) if x["name"]=="SHA256SUMS"]; print(a[0] if a else "")' "$meta")"
-      resolved_tag="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tag_name",""))' "$meta")"
-      [ -z "$resolved_tag" ] || RESOLVED_VERSION="$resolved_tag"
     else
       die "python3 is required to parse GitHub API metadata when using --token"
     fi
@@ -361,7 +359,6 @@ download_release_binary() {
       base_url="https://github.com/${REPO}/releases/latest/download"
     else
       base_url="https://github.com/${REPO}/releases/download/${VERSION}"
-      RESOLVED_VERSION="$VERSION"
     fi
     log "Downloading ${base_url}/${asset}..."
     curl -fsSL "${base_url}/${asset}" -o "$out" || die "Failed to download ${base_url}/${asset} (if repo is private, pass --token or set GITHUB_TOKEN)"

@@ -20,7 +20,7 @@ import (
 
 const (
 	RedactedValue = "[REDACTED]"
-	ChangedSecret = "•••••• (changed)"
+	ChangedSecret = "•••••• (changed)" //nolint:gosec // G101: redaction display placeholder, not a credential
 )
 
 var (
@@ -396,7 +396,7 @@ func readBoundedFile(root fs.FS, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
@@ -449,12 +449,12 @@ func readGzipFile(root fs.FS, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return "", err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	data, err := io.ReadAll(io.LimitReader(gz, 4<<20))
 	if err != nil {
 		return "", err

@@ -118,11 +118,10 @@ func (m *lossMock) serveUDP() {
 		m.udp.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		n, err := m.udp.Read(buffer)
 		if err != nil {
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-				select {
-				case <-time.After(time.Millisecond):
-					continue
-				}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				<-time.After(time.Millisecond)
+				continue
 			}
 			return
 		}

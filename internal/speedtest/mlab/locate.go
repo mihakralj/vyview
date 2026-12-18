@@ -176,7 +176,7 @@ func (l *httpLocator) Nearest(ctx context.Context, service string) ([]v2.Target,
 	if response.Body == nil {
 		response.Body = http.NoBody
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 
 	schedule := &LocateSchedule{}
 	if retryAfter := cleanMetadata(response.Header.Get("Retry-After")); retryAfter != "" {

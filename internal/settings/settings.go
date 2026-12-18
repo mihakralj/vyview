@@ -63,7 +63,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func write(path string, doc document) error {
 		return fmt.Errorf("settings.json would exceed %d bytes", MaxFileBytes)
 	}
 	dir := filepath.Dir(path)
-	tmp, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	tmp, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // G304: settings.json path configured by CLI flag
 	if err != nil {
 		return err
 	}
@@ -144,12 +144,12 @@ func write(path string, doc document) error {
 		err = os.Rename(path+".tmp", path)
 	}
 	if err != nil {
-		os.Remove(path + ".tmp")
+		_ = os.Remove(path + ".tmp")
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
+	if d, err := os.Open(dir); err == nil { //nolint:gosec // G304: settings.json parent dir configured by CLI flag
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }

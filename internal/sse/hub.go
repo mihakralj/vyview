@@ -30,9 +30,7 @@ func (h *Hub) Subscribe() (<-chan struct{}, func()) {
 	h.mu.Unlock()
 	unsub := func() {
 		h.mu.Lock()
-		if _, ok := h.subs[ch]; ok {
-			delete(h.subs, ch)
-		}
+		delete(h.subs, ch)
 		h.mu.Unlock()
 	}
 	return ch, unsub

@@ -677,7 +677,7 @@
         <div class="card-heading">
           <h2 id="zone-title">Zone policy matrix · from → to</h2><span class="source">{{if .Shell.Live}}{{.Source}}{{else}}Fixture · illustrative{{end}}</span>
         </div>
-        <p class="muted zone-explanation">Select a policy to see its rules. +N is the number of
+        <p class="muted zone-explanation">Select an IPv4 or IPv6 policy to see its rules. +N is the number of
           exceptions; mixed indicates multiple actions.</p>
         <div class="table-wrap zone-matrix" tabindex="0" role="region" aria-label="Zone matrix">
           <table>
@@ -688,9 +688,9 @@
             </thead>
             <tbody>
               {{range .ZoneRows}}<tr>
-                <th scope="row">{{.Name}}</th>{{range .Cells}}<td>{{if .Href}}<a class="zone-action zone-{{.Action}}"
-                    href="{{.Href}}" aria-label="{{.Label}}">{{.Value}}</a>{{else}}<span
-                    aria-label="{{.Label}} · no policy">{{.Value}}</span>{{end}}</td>{{end}}
+                <th scope="row">{{.Name}}</th>{{range .Cells}}<td>{{if .Segments}}<div class="zone-pair{{if eq (len .Segments) 1}} zone-pair-single{{end}}">{{range .Segments}}<a class="zone-action zone-{{.Action}}"
+                    href="{{.Href}}" aria-label="{{.Label}}">{{if .FamilyLabel}}<span class="zone-family">{{.FamilyLabel}}</span> {{end}}<span class="zone-value">{{.Value}}</span></a>{{end}}</div>{{else}}<span
+                    aria-label="{{.Label}} · no policy">—</span>{{end}}</td>{{end}}
               </tr>{{end}}
             </tbody>
           </table>

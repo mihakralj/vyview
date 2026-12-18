@@ -47,7 +47,7 @@ func ParseNeighbors(buf []byte, indexToName map[int]string) []Neighbor {
 		if family != afInet && family != afInet6 {
 			continue
 		}
-		ifIndex := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8])))
+		ifIndex := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8]))) //nolint:gosec // G115: Linux rtnetlink ndm_ifindex is signed int32 on the wire
 		stateBits := binary.LittleEndian.Uint16(msg.payload[8:10])
 		stateName := nudStateName(stateBits)
 		if stateName == "" {

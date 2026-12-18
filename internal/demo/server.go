@@ -56,11 +56,11 @@ func init() {
 	bundle := sha256.New()
 	_ = fs.WalkDir(assetsFS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort ETag walk over embedded assets
 		}
 		data, err := fs.ReadFile(assetsFS, p)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // skip unreadable embedded entry
 		}
 		sum := sha256.Sum256(data)
 		assetETags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
@@ -139,7 +139,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			http.NotFound(w, r)
 			return
 		}
-		log.Printf("read snapshot for %q: %v", r.URL.Path, err)
+		log.Printf("read snapshot for %q: %v", strings.NewReplacer("\r", "", "\n", "").Replace(r.URL.Path), err) //nolint:gosec // G706: path newlines stripped and quoted with %q
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
 
@@ -159,7 +159,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
 		scenario, meta, err := selectScenario(q.Get("scenario"))
 		if err != nil {
-			return "", nil, err.Error(), nil
+			return "", nil, err.Error(), nil //nolint:nilerr // converted to HTTP 400 badReq message
 		}
 		meta = shellMeta(ctx, meta)
 		if selection := strings.TrimSpace(q.Get("node")); selection != "" {
@@ -669,7 +669,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 						}
 						lastPatch = time.Now()
 					} else if err != nil {
-						log.Printf("refresh snapshot for %s: %v", targetPath, err)
+						log.Printf("refresh snapshot for %q: %v", strings.NewReplacer("\r", "", "\n", "").Replace(targetPath), err) //nolint:gosec // G706: path newlines stripped and quoted with %q
 					}
 				}
 			}

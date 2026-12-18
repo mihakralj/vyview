@@ -433,11 +433,11 @@ type discoveryOptions struct {
 }
 
 func loadCAPool(path string) (*x509.CertPool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: operator-configured CA bundle path
 	if err != nil {
 		return nil, fmt.Errorf("read CA certificate: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat CA certificate: %w", err)
@@ -587,7 +587,7 @@ func fetchConfiguration(ctx context.Context, options discoveryOptions) (configur
 	if err != nil {
 		return configuration{}, sanitizeDiscoveryError(err, deviceIDValue)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return configuration{}, fmt.Errorf("configuration endpoint returned HTTP %d", response.StatusCode)
 	}
@@ -624,7 +624,7 @@ func probeServer(ctx context.Context, server Server, settings selectionSettings,
 		candidate.ErrorCode = 1
 		return candidate
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.handshake(ctx, ""); err != nil {
 		candidate.Error = err.Error()
 		candidate.ErrorCode = 1

@@ -33,7 +33,7 @@ func (p *Provider) dataStore() *demo.DataStore {
 	ds := &demo.DataStore{
 		Path:      h.Path,
 		Profile:   h.Profile,
-		Size:      formatBytes(uint64(h.FileBytes)),
+		Size:      formatBytes(uint64(max(h.FileBytes, 0))),
 		Retention: strings.Join(tiers, " · "),
 	}
 	if _, err := os.Stat(installerCopy); err != nil {

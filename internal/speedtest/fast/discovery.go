@@ -144,7 +144,7 @@ func (d *discoverer) request(ctx context.Context, token string) (*discovery, int
 		return nil, status, fmt.Errorf("discovery returned HTTP %d", status)
 	}
 	if status == http.StatusNotModified {
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		d.mu.Lock()
 		cached := d.cache
 		d.mu.Unlock()

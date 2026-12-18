@@ -15,7 +15,7 @@ const (
 	defaultDiscoveryEndpoint = "https://api.fast.com/netflix/speedtest/v2"
 	// The built-in token is a dated snapshot of public Fast.com web-client
 	// configuration, not a credential or an authorization mechanism.
-	builtinToken = "YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm"
+	builtinToken = "YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm" //nolint:gosec // G101: public Fast.com client token, not a secret
 
 	maxObjectSize       int64 = 25 * 1024 * 1024
 	aggregateSizeBudget int64 = 75 * 1024 * 1024
@@ -149,11 +149,9 @@ func validateOptions(cfg options) error {
 		}
 	}
 	if cfg.MaxTotalBytes > 0 {
-		initialDownload := maxObjectSize
+		initialDownload := int64(2049)
 		if cfg.RequestSize > 0 {
 			initialDownload = cfg.RequestSize
-		} else {
-			initialDownload = 2049
 		}
 		if cfg.MaxDownloadBytes > 0 && cfg.MaxTotalBytes < minInt64(cfg.MaxDownloadBytes, initialDownload) {
 			return errors.New("--max-total-bytes is too small for the initial download budget")

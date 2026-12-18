@@ -270,7 +270,7 @@ func (c *protocolClient) ping(ctx context.Context) (elapsed time.Duration, appMS
 	if err != nil {
 		return elapsed, 0, 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	appMS = serverTimingAppMS(strings.Join(response.Header.Values("Server-Timing"), ","))
 	if response.StatusCode != http.StatusNoContent {
 		return elapsed, appMS, 0, &httpStatusError{Status: response.StatusCode}
@@ -296,7 +296,7 @@ func (c *protocolClient) download(ctx context.Context, bytes uint64) TransferSam
 		sample.Error = transferNetworkError(request, err, "download")
 		return sample
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	sample.AppMS = serverTimingAppMS(strings.Join(response.Header.Values("Server-Timing"), ","))
 	if response.StatusCode != http.StatusOK {
 		sample.ElapsedMS = durationMS(elapsed)
@@ -305,11 +305,17 @@ func (c *protocolClient) download(ctx context.Context, bytes uint64) TransferSam
 		return sample
 	}
 
+	if bytes >= math.MaxInt64 {
+		sample.Error = &ResultError{Phase: "transfer", Operation: "download", Kind: "request", Message: "requested download size exceeds limit"}
+		return sample
+	}
 	buffer := make([]byte, 64<<10)
 	limited := &io.LimitedReader{R: response.Body, N: int64(bytes) + 1}
 	for {
 		count, readErr := limited.Read(buffer)
-		sample.ActualBytes += uint64(count)
+		if count > 0 {
+			sample.ActualBytes += uint64(count)
+		}
 		if readErr == io.EOF {
 			break
 		}
@@ -345,12 +351,18 @@ type countingReader struct {
 
 func (r *countingReader) Read(buffer []byte) (int, error) {
 	count, err := r.reader.Read(buffer)
-	r.count.Add(uint64(count))
+	if count > 0 {
+		r.count.Add(uint64(count))
+	}
 	return count, err
 }
 
 func (c *protocolClient) upload(ctx context.Context, bytes uint64) TransferSample {
 	sample := TransferSample{Bytes: bytes, Status: "failed"}
+	if bytes > math.MaxInt64 {
+		sample.Error = &ResultError{Phase: "transfer", Operation: "upload", Kind: "request", Message: "requested upload size exceeds limit"}
+		return sample
+	}
 	counter := &countingReader{reader: io.LimitReader(zeroReader{}, int64(bytes))}
 	request, cancel, err := c.newRequest(ctx, http.MethodPost, "/up", counter)
 	if err != nil {
@@ -368,7 +380,7 @@ func (c *protocolClient) upload(ctx context.Context, bytes uint64) TransferSampl
 		sample.Error = transferNetworkError(request, err, "upload")
 		return sample
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	sample.AppMS = serverTimingAppMS(strings.Join(response.Header.Values("Server-Timing"), ","))
 	if response.StatusCode != http.StatusOK {
 		sample.cause = &httpStatusError{Status: response.StatusCode}
@@ -499,7 +511,7 @@ func (c *protocolClient) meta(ctx context.Context) (MetaResponse, error) {
 	if err != nil {
 		return result, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return result, &httpStatusError{Status: response.StatusCode}
 	}

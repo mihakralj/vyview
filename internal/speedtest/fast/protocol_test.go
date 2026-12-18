@@ -67,8 +67,7 @@ func testTarget(server *httptest.Server) Target {
 }
 
 func TestDownloadStreamsActualInclusiveBytes(t *testing.T) {
-	var server *httptest.Server
-	server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/speedtest/range/0-4" || request.URL.RawQuery != testSignedQuery {
 			t.Errorf("unexpected download request: %s %s?%s", request.Method, request.URL.Path, request.URL.RawQuery)
 		}

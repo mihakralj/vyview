@@ -45,7 +45,7 @@ func cachedFetch[T any](
 			*slot = zero
 			*okFlag = false
 			p.cacheMu.Unlock()
-			return result{}, nil
+			return result{}, nil //nolint:nilerr // availability signalled via ok=false in cached result
 		}
 		*slot = val
 		*okFlag = true

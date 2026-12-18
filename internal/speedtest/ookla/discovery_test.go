@@ -331,7 +331,7 @@ func TestDiscoveryErrorsPreserveContextWithoutSensitiveCause(t *testing.T) {
 			t.Errorf("redacted error leaked device ID: %v", err)
 		}
 		unwrapped := errors.Unwrap(err)
-		if unwrapped != cause || strings.Contains(unwrapped.Error(), deviceID) {
+		if !errors.Is(unwrapped, cause) || strings.Contains(unwrapped.Error(), deviceID) {
 			t.Errorf("unsafe or incorrect unwrapped cause: %v", unwrapped)
 		}
 	}

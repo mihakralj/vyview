@@ -190,7 +190,7 @@ func (r *Runner) runSample(ctx context.Context, phase int, direction Direction, 
 	var final Sample
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
-			final = Sample{Direction: direction, Bytes: bytes * uint64(parallel), Parallel: parallel, MeasTime: time.Now().UTC(), ServerTimeMS: -1, DiscardReason: errorCode(err, r.cfg.Mode)}
+			final = Sample{Direction: direction, Bytes: bytes * uint64(max(parallel, 0)), Parallel: parallel, MeasTime: time.Now().UTC(), ServerTimeMS: -1, DiscardReason: errorCode(err, r.cfg.Mode)}
 			r.decorateSample(&final, phase, sampleIndex, attempt, loaded, bucketBytes, bucketParallel)
 			r.appendSample(final)
 			if !loaded {
@@ -199,14 +199,14 @@ func (r *Runner) runSample(ctx context.Context, phase int, direction Direction, 
 			return final
 		}
 		if err := r.transport.ledger.reserve(bytes, parallel); err != nil {
-			final = Sample{Direction: direction, Bytes: bytes * uint64(parallel), Parallel: parallel, MeasTime: time.Now().UTC(), ServerTimeMS: -1, DiscardReason: "local_byte_budget"}
+			final = Sample{Direction: direction, Bytes: bytes * uint64(max(parallel, 0)), Parallel: parallel, MeasTime: time.Now().UTC(), ServerTimeMS: -1, DiscardReason: "local_byte_budget"}
 			r.decorateSample(&final, phase, sampleIndex, attempt, loaded, bucketBytes, bucketParallel)
 			r.appendSample(final)
 			r.recordError(err, phase, direction, true)
 			r.stop("local_byte_budget")
 			return final
 		}
-		r.instrumentationRequestCount.Add(uint64(parallel))
+		r.instrumentationRequestCount.Add(uint64(max(parallel, 0)))
 		var err error
 		if parallel > 1 {
 			final, err = r.transport.batch(ctx, direction, bytes, parallel)

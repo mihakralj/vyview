@@ -16,10 +16,6 @@ func (r *Runner) snapshotInstrumentation(phase string) {
 	r.snapshotInstrumentationState(phase, "", "")
 }
 
-func (r *Runner) snapshotInstrumentationTerminal(stopReason string) {
-	r.snapshotInstrumentationState(output.PhaseError, output.StatusError, stopReason)
-}
-
 func (r *Runner) snapshotInstrumentationState(phase, status, stopReason string) {
 	if r.instrumentation == nil {
 		return

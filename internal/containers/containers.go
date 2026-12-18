@@ -462,12 +462,12 @@ func (s *Source) get(ctx context.Context, path string) ([]byte, int, error) {
 	}
 	resp, err := s.http().Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, resp.StatusCode, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return body, resp.StatusCode, nil
 }
@@ -492,7 +492,7 @@ func (s *Source) Collect(ctx context.Context) (Snapshot, error) {
 		return snap, fmt.Errorf("%w: containers status %d", ErrUnavailable, code)
 	}
 	if snap.Containers, err = ParseList(body); err != nil {
-		return snap, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return snap, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 
 	if body, code, err = s.get(ctx, "/info"); err == nil && code == http.StatusOK {

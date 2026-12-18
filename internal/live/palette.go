@@ -14,7 +14,7 @@ func (*Provider) OpModeCatalog() opmode.Catalog {
 	if err != nil {
 		return opmode.Catalog{Message: "Installed CLI definitions unavailable. Dashboard pages remain accessible."}
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return opmode.Load(root.FS())
 }
 

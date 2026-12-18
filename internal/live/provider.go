@@ -331,7 +331,7 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 					hasKernel = true
 				}
 				if source.Name == logs.KernelFirewallSource {
-					o.FirewallCount = formatCount(uint64(source.Total()))
+					o.FirewallCount = formatCount(uint64(max(source.Total(), 0)))
 				}
 			}
 			if counts.KernelSplit || !hasKernel {
@@ -1398,7 +1398,7 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 			Name:   "Datastore (vyview.ring)",
 			Status: st,
 			Detail: h.Path + " · " + det,
-			Values: []string{fmt.Sprintf("%s · %s", h.Profile, formatBytes(uint64(h.FileBytes))), det},
+			Values: []string{fmt.Sprintf("%s · %s", h.Profile, formatBytes(uint64(max(h.FileBytes, 0)))), det},
 		})
 	} else {
 		det := "RAM-only hot ring (no persistent vyview.ring attached)."
@@ -1608,7 +1608,7 @@ func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 		if err != nil {
 			p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
 			p.cacheMu.Unlock()
-			return res{}, nil
+			return res{}, nil //nolint:nilerr // availability signalled via ok=false in cached result
 		}
 		p.configCache = snap
 		p.hasConfigCache = true
@@ -2258,7 +2258,7 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		page.Summaries = map[string][]demo.KPI{
 			"talkers": {
 				{Name: "Active clients", Value: fmt.Sprintf("%d", len(ct.Talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
-				{Name: "Tracked flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
+				{Name: "Tracked flows", Value: formatCount(uint64(max(ct.Total, 0))), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
 				{Name: "Byte accounting", Value: acctLabel, Detail: acctDetail, Status: acctStatus},
 				{Name: "Known neighbors", Value: fmt.Sprintf("%d", len(neighByIP)), Detail: "ARP / NDP cache", Status: "ok"},
 			},
@@ -2513,7 +2513,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	}
 	conts := services.CollectContainers(ctx, fetchContainers, cfgRoot)
 	for i, ct := range conts {
-		st := "Healthy"
+		var st string
 		switch strings.ToLower(ct.State) {
 		case "running":
 			st = "Running"
@@ -2736,9 +2736,9 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	}
 	page.Summaries = map[string][]demo.KPI{
 		"flows": {
-			{Name: "Total flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
+			{Name: "Total flows", Value: formatCount(uint64(max(ct.Total, 0))), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
 			{Name: "Offloaded", Value: fmt.Sprintf("%.1f%%", offloadPct), Detail: fmt.Sprintf("%d HW · %d FT", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload), Status: "ok"},
-			{Name: "Software", Value: formatCount(uint64(ct.Software)), Detail: "kernel conntrack", Status: "ok"},
+			{Name: "Software", Value: formatCount(uint64(max(ct.Software, 0))), Detail: "kernel conntrack", Status: "ok"},
 		},
 	}
 	for i, fl := range ct.Flows {
@@ -2779,7 +2779,7 @@ func natView(ct probe.ConntrackSnapshot, hasConntrack bool, rules []vyosconfig.N
 		sources = append(sources, "/proc/net/nf_conntrack via vyview-probe")
 		page.Sections = append(page.Sections, natTranslationSection(ct))
 		page.Summaries["translations"] = []demo.KPI{
-			{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "observed in the full conntrack table", Status: "ok"},
+			{Name: "NAT translations", Value: formatCount(uint64(max(ct.NATCount, 0))), Detail: "observed in the full conntrack table", Status: "ok"},
 		}
 	}
 	page.Description = strings.Join(about, "; ") + "."
@@ -3003,8 +3003,8 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 				ID:       "ask2-muram",
 				Label:    "FMan MURAM used",
 				Reading:  fmt.Sprintf("%s / %s (%.1f%%)", formatBytes(used), formatBytes(a.MURAMTotal), usedPct),
-				Value:    int(used),
-				Capacity: int(a.MURAMTotal),
+				Value:    clampUint64ToInt(used),
+				Capacity: clampUint64ToInt(a.MURAMTotal),
 			})
 		}
 
@@ -3151,11 +3151,11 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 				LeftID:       "hardware",
 				LeftLabel:    "Offloaded",
 				LeftReading:  fmt.Sprintf("%.1f%%", offPct),
-				LeftDetail:   fmt.Sprintf("%s flows", formatCount(uint64(ct.Offloaded))),
+				LeftDetail:   fmt.Sprintf("%s flows", formatCount(uint64(max(ct.Offloaded, 0)))),
 				RightID:      "software",
 				RightLabel:   "Software",
 				RightReading: fmt.Sprintf("%.1f%%", swPct),
-				RightDetail:  fmt.Sprintf("%s flows", formatCount(uint64(ct.Software))),
+				RightDetail:  fmt.Sprintf("%s flows", formatCount(uint64(max(ct.Software, 0)))),
 				LeftPct:      offPct,
 			},
 		}
@@ -3428,8 +3428,8 @@ func buildErrorNote(c collect.Counters, r ring.InterfaceRates) (note string, err
 	rxDrop := r.RxDropWin
 	txDrop := r.TxDropWin
 
-	errs = int(rxErr + txErr)
-	drops = int(rxDrop + txDrop)
+	errs = clampUint64ToInt(rxErr + txErr)
+	drops = clampUint64ToInt(rxDrop + txDrop)
 	var parts []string
 	if rxErr > 0 {
 		parts = append(parts, fmt.Sprintf("%d rx err", rxErr))
@@ -3622,4 +3622,11 @@ func niceCeiling(peak int) int {
 		}
 	}
 	return ((peak + 9999) / 10000) * 10000
+}
+
+func clampUint64ToInt(v uint64) int {
+	if v > math.MaxInt {
+		return math.MaxInt
+	}
+	return int(v)
 }

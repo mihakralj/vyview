@@ -66,7 +66,7 @@ func (r *requester) download(ctx context.Context, target Target, plan requestPla
 		observation.control, _ = drainResponse(response)
 		return observation, &httpStatusError{Status: response.StatusCode}
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	expectedBytes := int64(0)
 	if response.StatusCode == http.StatusOK {
 		expectedBytes = plan.upper + 1
@@ -260,11 +260,11 @@ func newUploadBody(size int64, onRead func(int64)) (*uploadBody, error) {
 	if _, err := io.ReadFull(cryptorand.Reader, seed[:]); err != nil {
 		return nil, err
 	}
-	return newUploadBodyWithSeed(size, int64(binary.LittleEndian.Uint64(seed[:])), onRead), nil
+	return newUploadBodyWithSeed(size, int64(binary.LittleEndian.Uint64(seed[:])&(1<<63-1)), onRead), nil
 }
 
 func newUploadBodyWithSeed(size int64, seed int64, onRead func(int64)) *uploadBody {
-	return &uploadBody{random: rand.New(rand.NewSource(seed)), remaining: size, onRead: onRead}
+	return &uploadBody{random: rand.New(rand.NewSource(seed)), remaining: size, onRead: onRead} //nolint:gosec // G404: non-cryptographic speedtest upload filler bytes
 }
 
 func (b *uploadBody) Read(buffer []byte) (int, error) {

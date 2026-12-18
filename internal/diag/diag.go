@@ -345,7 +345,7 @@ func withHelperICMP(
 		if helperErr == nil {
 			return res, nil
 		}
-		return ProbeResult{}, fmt.Errorf("%w; vyview-probe ICMP: %v", err, helperErr)
+		return ProbeResult{}, fmt.Errorf("%w; vyview-probe ICMP: %w", err, helperErr)
 	}
 }
 
@@ -431,7 +431,7 @@ func echoICMP(ctx context.Context, target string, count int, raw bool) (ProbeRes
 		}
 		return ProbeResult{}, fmt.Errorf("open unprivileged ICMP socket: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	stopCancel := context.AfterFunc(ctx, func() {
 		_ = conn.SetDeadline(time.Now())
 	})
@@ -451,7 +451,7 @@ func echoICMP(ctx context.Context, target string, count int, raw bool) (ProbeRes
 	// random identifier to keep concurrent probes apart.
 	icmpID := os.Getpid() & 0xffff
 	if raw {
-		icmpID = 1 + mathrand.IntN(0xfffe)
+		icmpID = 1 + mathrand.IntN(0xfffe) //nolint:gosec // G404: non-cryptographic ICMP echo identifier
 	}
 	var rtts []float64
 	var lastSent time.Time
@@ -640,7 +640,7 @@ func probeDNSUDP(ctx context.Context, serverIP string) ProbeResult {
 			Detail:    "DNS dial failed: " + err.Error(),
 		}
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
 
 	// Minimal RFC 1035 DNS query: ID=0x7679 ("vy"), RD=1, QDCOUNT=1, QNAME=vyos.io, QTYPE=A(1), QCLASS=IN(1)
@@ -707,7 +707,7 @@ func readFirstNameserver(root fs.FS) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())

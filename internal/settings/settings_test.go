@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,7 @@ func TestNewerVersionRefusesWrites(t *testing.T) {
 	if err != nil || s.Persistent() || s.SpeedTestProviders()["fast"] {
 		t.Fatalf("Open newer = %v, persistent %v, providers %v", err, s.Persistent(), s.SpeedTestProviders())
 	}
-	if err := s.SetSpeedTestProviders(map[string]bool{"fast": true}); err != ErrNewerVersion {
+	if err := s.SetSpeedTestProviders(map[string]bool{"fast": true}); !errors.Is(err, ErrNewerVersion) {
 		t.Fatalf("write to newer file = %v", err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, FileName)); string(data) != body {

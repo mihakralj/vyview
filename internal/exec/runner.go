@@ -432,11 +432,11 @@ func isSafeUsername(name string) bool {
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		if i == 0 {
-			if !((c >= 'a' && c <= 'z') || c == '_') {
+			if (c < 'a' || c > 'z') && c != '_' {
 				return false
 			}
 		} else {
-			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
 				return false
 			}
 		}

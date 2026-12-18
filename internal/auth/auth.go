@@ -266,11 +266,11 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 
 func (m *Manager) handleLoginGet(w http.ResponseWriter, r *http.Request, errMsg string, status int) {
 	if _, _, ok := m.validateSession(r); ok && errMsg == "" {
-		http.Redirect(w, r, sanitizeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
+		http.Redirect(w, r, sanitizeNext(r.URL.Query().Get("next")), http.StatusSeeOther) //nolint:gosec // G710: sanitizeNext enforces local relative path
 		return
 	}
 	csrf := randomToken()
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r) for loopback HTTP tests
 		Name:     csrfCookieName,
 		Value:    csrf,
 		Path:     "/",
@@ -362,7 +362,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("remember") == "yes" {
 		maxAge = int(absoluteTimeout.Seconds())
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     sessionCookieName,
 		Value:    sid,
 		Path:     "/",
@@ -371,7 +371,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		Secure:   m.isHTTPS(r),
 		MaxAge:   maxAge,
 	})
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     csrfCookieName,
 		Value:    "",
 		Path:     "/",
@@ -380,7 +380,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		Secure:   m.isHTTPS(r),
 		MaxAge:   -1,
 	})
-	http.Redirect(w, r, sanitizeNext(r.PostFormValue("next")), http.StatusSeeOther)
+	http.Redirect(w, r, sanitizeNext(r.PostFormValue("next")), http.StatusSeeOther) //nolint:gosec // G710: sanitizeNext enforces local relative path
 }
 
 func (m *Manager) handleLogoutPost(w http.ResponseWriter, r *http.Request) {
@@ -407,7 +407,7 @@ func (m *Manager) handleLogoutPost(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookieName); err == nil {
 		m.deleteSession(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",

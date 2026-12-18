@@ -326,7 +326,7 @@ func providerError(ctx context.Context, err error, models bool) string {
 
 func fail(w http.ResponseWriter, status int, message string) {
 	// Never log upstream errors: they can echo keys, prompts or response bodies.
-	log.Printf("AI diagnostics: status=%d message=%s", status, message)
+	log.Printf("AI diagnostics: status=%d message=%q", status, strings.NewReplacer("\r", "", "\n", "").Replace(message)) //nolint:gosec // G706: newlines stripped and quoted
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})

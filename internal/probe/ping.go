@@ -153,9 +153,9 @@ func (c *Client) Ping(ctx context.Context, target string, count int) (diag.Probe
 	}
 	resp, err := c.ping.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return out, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}

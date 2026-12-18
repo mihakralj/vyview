@@ -178,7 +178,7 @@ func (c *Checker) fetch(ctx context.Context) (Entry, time.Time, error) {
 	if err != nil {
 		return Entry{}, time.Time{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Entry{}, time.Time{}, fmt.Errorf("update feed: HTTP %d", resp.StatusCode)
 	}

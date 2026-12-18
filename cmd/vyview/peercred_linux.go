@@ -22,9 +22,9 @@ type peerCredListener struct {
 }
 
 func wrapUnixPeerCheck(ln net.Listener) net.Listener {
-	allowed := map[uint32]struct{}{
-		0:                 {},
-		uint32(os.Geteuid()): {},
+	allowed := map[uint32]struct{}{0: {}}
+	if euid := os.Geteuid(); euid >= 0 {
+		allowed[uint32(euid)] = struct{}{} //nolint:gosec // G115: POSIX UID fits in uint32
 	}
 	for _, name := range []string{"www-data", "nginx"} {
 		if uid, ok := lookupPasswdUID(name); ok {
@@ -74,7 +74,7 @@ func lookupPasswdUID(username string) (uint32, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		parts := strings.Split(sc.Text(), ":")

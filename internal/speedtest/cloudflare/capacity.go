@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -201,6 +202,9 @@ func (t *transport) capacityRequest(ctx context.Context, direction Direction, si
 	var body *countingReader
 	target.Path = "/__down"
 	if direction == Upload {
+		if size > math.MaxInt64 {
+			return errors.New("upload size exceeds limit")
+		}
 		method, target.Path = http.MethodPost, "/__up"
 		body = &countingReader{reader: io.LimitReader(zeroReader{}, int64(size))}
 	}
@@ -215,7 +219,7 @@ func (t *transport) capacityRequest(ctx context.Context, direction Direction, si
 	req.Header.Set("Accept-Encoding", "identity")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/octet-stream")
-		req.ContentLength = int64(size)
+		req.ContentLength = int64(size) //nolint:gosec // G115: size <= math.MaxInt64 verified above
 	}
 	resp, err := t.client.Do(req)
 	if body != nil {
@@ -224,7 +228,7 @@ func (t *transport) capacityRequest(ctx context.Context, direction Direction, si
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.CopyN(io.Discard, resp.Body, 4096)
 		return &HTTPError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
@@ -248,10 +252,12 @@ func (t *transport) capacityRequest(ctx context.Context, direction Direction, si
 	var observed uint64
 	for {
 		n, readErr := resp.Body.Read(buffer)
-		observed += uint64(n)
-		total.Add(uint64(n))
-		if n > 0 && time.Now().Before(until) {
-			credited.Add(uint64(n))
+		if n > 0 {
+			observed += uint64(n)
+			total.Add(uint64(n))
+			if time.Now().Before(until) {
+				credited.Add(uint64(n))
+			}
 		}
 		if observed > size {
 			return &BodyError{Kind: "overlong", Expected: size, Observed: observed}
