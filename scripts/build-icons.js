@@ -50,7 +50,7 @@ const fileName = (id) => `${id.slice('icon-'.length)}.svg`
 // processing instructions and doctype are rejected rather than skipped.
 function tokenize(text, where) {
   const tag = /<(\/?)([A-Za-z][\w:-]*)((?:\s+[^\s=/>"]+\s*=\s*"[^"<&]*")*)\s*(\/?)>/y
-  const attribute = /\s+([^\s=/>"]+)[ \t]*=[ \t]*"([^"]*)"/gy
+  const attribute = /\s+([^\s=/>"]+)[ \t]*=[ \t]*"([^"]*)"/y
   const tokens = []
   let at = 0
   while (true) {
@@ -60,7 +60,9 @@ function tokenize(text, where) {
     const match = tag.exec(text)
     if (!match) fail(where, `unsupported content at offset ${at}: ${JSON.stringify(text.slice(at, at + 40))}`)
     const attrs = {}
-    for (const [, key, value] of match[3].matchAll(attribute)) {
+    attribute.lastIndex = 0
+    for (let attr; (attr = attribute.exec(match[3])) !== null;) {
+      const [, key, value] = attr
       if (Object.hasOwn(attrs, key)) fail(where, `duplicate attribute ${key} on <${match[2]}>`)
       attrs[key] = value
     }
