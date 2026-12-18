@@ -162,8 +162,8 @@ jobs:
         id: eslint
         continue-on-error: true
         run: |
-          npm install --ignore-scripts --no-save --prefix /tmp/eslint eslint@9.26.0
-          /tmp/eslint/node_modules/.bin/eslint --config eslint.config.mjs .
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/eslint --config eslint.config.mjs .
 
       - name: actionlint
         id: actionlint
