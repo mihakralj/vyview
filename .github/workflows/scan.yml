@@ -411,6 +411,7 @@ jobs:
     permissions:
       actions: read
       models: read
+      security-events: read
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -500,6 +501,87 @@ jobs:
               with opener.open(req, timeout=20) as resp:
                   return resp.read()
 
+          def count_sarif(path_str: str) -> tuple[int, int, int]:
+              """Return (total, errors, warnings) from a SARIF file."""
+              p = Path(path_str)
+              if not p.is_file():
+                  return (0, 0, 0)
+              try:
+                  data = json.loads(p.read_text(encoding="utf-8"))
+              except Exception:
+                  return (0, 0, 0)
+              total = errs = warns = 0
+              for run in data.get("runs") or []:
+                  rule_levels = {}
+                  for rule in ((run.get("tool") or {}).get("driver") or {}).get("rules") or []:
+                      lvl = (rule.get("defaultConfiguration") or {}).get("level")
+                      if rule.get("id") and lvl:
+                          rule_levels[rule["id"]] = lvl
+                  for res in run.get("results") or []:
+                      total += 1
+                      lvl = (res.get("level") or rule_levels.get(res.get("ruleId"), "warning")).lower()
+                      if lvl == "error":
+                          errs += 1
+                      elif lvl == "warning":
+                          warns += 1
+              return (total, errs, warns)
+
+          def go_coverage_pct(path_str: str) -> str:
+              p = Path(path_str)
+              if not p.is_file():
+                  return ""
+              total_stmts = covered_stmts = 0
+              for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
+                  parts = ln.split()
+                  if len(parts) < 3:
+                      continue
+                  try:
+                      stmts = int(parts[1])
+                      cnt = int(parts[2])
+                  except ValueError:
+                      continue
+                  total_stmts += stmts
+                  if cnt > 0:
+                      covered_stmts += stmts
+              if total_stmts == 0:
+                  return ""
+              return f"{(100.0 * covered_stmts / total_stmts):.1f}%"
+
+          def fetch_sonar() -> dict:
+              url = (
+                  "https://sonarqube.us/api/measures/component"
+                  "?component=mihakralj_vyview"
+                  "&metricKeys=alert_status,bugs,vulnerabilities,code_smells,security_hotspots,coverage"
+              )
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "vyview-ci-notify"})
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  return {
+                      m["metric"]: m.get("value", "")
+                      for m in (data.get("component") or {}).get("measures") or []
+                  }
+              except Exception:
+                  return {}
+
+          def fetch_code_scanning() -> tuple[int, bool, int]:
+              """Return (count, truncated_at_100, high_or_error_count)."""
+              try:
+                  alerts = json.loads(
+                      gh_get(f"https://api.github.com/repos/{repo}/code-scanning/alerts?state=open&per_page=100").decode("utf-8")
+                  )
+                  if not isinstance(alerts, list):
+                      return (0, False, 0)
+                  high = sum(
+                      1
+                      for a in alerts
+                      if ((a.get("rule") or {}).get("security_severity_level") or (a.get("rule") or {}).get("severity") or "").lower()
+                      in ("critical", "high", "error")
+                  )
+                  return (len(alerts), len(alerts) >= 100, high)
+              except Exception:
+                  return (0, False, 0)
+
           def extract_error_excerpt(raw_log: str, limit: int = 3000) -> str:
               lines = [re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?", "", ln) for ln in raw_log.splitlines()]
               hit_re = re.compile(r"(##\[error\]|::error::|\bFAIL\b|\bFAILED\b|\berror\b|panic:|exit code [1-9]|SC\d{4}:)", re.I)
@@ -513,26 +595,18 @@ jobs:
                               picked.append(lines[j])
               if not picked:
                   picked = [ln for ln in lines[-40:] if ln.strip()]
-              excerpt = "\n".join(picked[-80:])
-              return excerpt[-limit:]
+              return "\n".join(picked[-80:])[-limit:]
 
-          def ai_summarize(context_text: str) -> str:
-              if not context_text.strip():
+          def ai_call(system_prompt: str, user_prompt: str, max_tokens: int = 240) -> str:
+              if not user_prompt.strip():
                   return ""
               body = json.dumps({
                   "model": "openai/gpt-4o-mini",
                   "temperature": 0.2,
-                  "max_tokens": 260,
+                  "max_tokens": max_tokens,
                   "messages": [
-                      {
-                          "role": "system",
-                          "content": (
-                              "You summarize CI build/scan failures for a Discord alert. "
-                              "Reply with 2 to 5 concise bullet points explaining the concrete root causes "
-                              "(file, rule, tool, or error message). Plain Discord markdown only, no preamble, max 850 characters."
-                          ),
-                      },
-                      {"role": "user", "content": context_text[:12000]},
+                      {"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt[:12000]},
                   ],
               }).encode("utf-8")
               req = urllib.request.Request(
@@ -606,50 +680,105 @@ jobs:
                   elif res == "success":
                       passed_names.append(name)
 
+          sg_tot, sg_err, sg_warn = count_sarif("dist/scan/semgrep.sarif")
+          sgv_tot, sgv_err, sgv_warn = count_sarif("dist/scan/semgrep-vyview.sarif")
+          sg_total = sg_tot + sgv_tot
+          sg_errors = sg_err + sgv_err
+          sg_warnings = sg_warn + sgv_warn
+          gl_total, _, _ = count_sarif("dist/scan/gitleaks.sarif")
+          osv_total, _, _ = count_sarif("dist/scan/osv.sarif")
+          vuln_total, _, _ = count_sarif("dist/scan/govulncheck.sarif")
+          lint_total, _, _ = count_sarif("dist/scan/golangci-lint.sarif")
+          cov_pct = go_coverage_pct("dist/scan/coverage.out")
+
+          sonar = fetch_sonar()
+          sonar_gate = sonar.get("alert_status", "N/A")
+          sonar_vulns = int(sonar.get("vulnerabilities") or 0)
+          sonar_bugs = int(sonar.get("bugs") or 0)
+          sonar_smells = int(sonar.get("code_smells") or 0)
+          sonar_hotspots = int(sonar.get("security_hotspots") or 0)
+          if not cov_pct and sonar.get("coverage"):
+              cov_pct = f"{sonar['coverage']}%"
+
+          cs_count, cs_plus, cs_high = fetch_code_scanning()
+          cs_label = f"{cs_count}+" if cs_plus else str(cs_count)
+
+          metrics_lines = [
+              f"• **Run SARIF:** Semgrep `{sg_total}` (`{sg_errors}` err / `{sg_warnings}` warn) · Gitleaks `{gl_total}` · OSV `{osv_total}` · govulncheck `{vuln_total}` · golangci-lint `{lint_total}`",
+              f"• **SonarQube US:** Gate `{sonar_gate}` · `{sonar_vulns}` vulns · `{sonar_bugs}` bugs · `{sonar_smells}` smells · `{sonar_hotspots}` hotspots"
+              + (f" · Coverage `{cov_pct}`" if cov_pct else ""),
+              f"• **Code Scanning:** `{cs_label}` open (`{cs_high}` high/error in top 100)",
+          ]
+          metrics_block = "\n".join(metrics_lines)
+
+          has_open_risks = (
+              sonar_gate == "ERROR"
+              or sg_errors > 0
+              or gl_total > 0
+              or osv_total > 0
+              or vuln_total > 0
+              or sonar_vulns > 0
+              or sonar_bugs > 0
+              or cs_high > 0
+          )
+
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
           if failed_lines:
-              ai_summary = ai_summarize("\n\n".join(log_sections)) if log_sections else ""
-              title = f"⚠️ vyview Scan Failed on {ref_name}"
+              title = f"❌ vyview Scan Failed on {ref_name}"
               color = 15548997
+              ai_summary = ai_call(
+                  "You summarize CI build/scan failures for a Discord alert. "
+                  "Reply with 2 to 4 concise bullet points explaining the concrete root causes "
+                  "(file, rule, tool, or error message) and cite the key numbers. Plain Discord markdown only, no preamble, max 850 characters.",
+                  metrics_block + "\n\n" + "\n\n".join(log_sections),
+              )
               fields = [
                   {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
                   {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
-                  {
-                      "name": "Failed jobs & sensors",
-                      "value": trunc("\n".join(failed_lines)),
-                      "inline": False,
-                  },
+                  {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
+                  {"name": "Failed jobs & sensors", "value": trunc("\n".join(failed_lines)), "inline": False},
+                  {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
               ]
               if ai_summary:
-                  fields.append({
-                      "name": "AI failure summary",
-                      "value": trunc(ai_summary),
-                      "inline": False,
-                  })
+                  fields.append({"name": "AI failure summary", "value": trunc(ai_summary), "inline": False})
               if passed_names:
-                  fields.append({
-                      "name": "Passed",
-                      "value": trunc(", ".join(passed_names)),
-                      "inline": False,
-                  })
+                  fields.append({"name": "Passed", "value": trunc(", ".join(passed_names)), "inline": False})
           else:
-              title = f"✅ vyview Scan Passed on {ref_name}"
-              color = 5763719
+              if has_open_risks:
+                  title = f"⚠️ vyview Scan Passed — Open Findings on {ref_name}"
+                  color = 16753920
+                  default_verdict = (
+                      f"CI gates passed ({len(passed_names)} jobs green, `{gl_total}` secrets, `{vuln_total}` reachable Go CVEs, `{lint_total}` Go lint errors), "
+                      f"but quality is **not clean yet**: Sonar Gate is `{sonar_gate}` (`{sonar_vulns}` vulns, `{sonar_bugs}` bugs, `{sonar_smells}` smells) "
+                      f"and Semgrep reported `{sg_total}` findings (`{sg_errors}` errors)."
+                  )
+              else:
+                  title = f"✅ vyview Scan Clean on {ref_name}"
+                  color = 5763719
+                  default_verdict = (
+                      f"All {len(passed_names)} CI jobs passed with Sonar Gate `{sonar_gate}`, "
+                      f"`0` secrets, `0` reachable Go CVEs, `0` Semgrep errors, and `{cov_pct or 'N/A'}` Go coverage."
+                  )
+
+              ai_verdict = ai_call(
+                  "You write a blunt, numbers-backed code quality verdict for a Discord CI card. "
+                  "Give a 2-3 sentence judgement citing the exact counts (do not sugarcoat open vulnerabilities/bugs/errors even if CI passed), "
+                  "and state the single highest-priority next fix. Plain Discord markdown, no preamble, max 600 characters.",
+                  f"CI jobs passed: {len(passed_names)} ({', '.join(passed_names)})\n{metrics_block}",
+                  max_tokens=180,
+              )
               fields = [
                   {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
                   {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+                  {"name": "Sonar Gate", "value": f"`{sonar_gate}`", "inline": True},
+                  {"name": "Findings & metrics", "value": trunc(metrics_block), "inline": False},
+                  {"name": "Quality verdict", "value": trunc(ai_verdict or default_verdict), "inline": False},
                   {
-                      "name": "Verdict",
-                      "value": f"All {len(passed_names)} scan jobs passed · [Code Scanning]({security_url}) · [SonarQube US]({sonar_url})",
+                      "name": "Dashboards",
+                      "value": f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url})",
                       "inline": False,
                   },
               ]
-              if passed_names:
-                  fields.append({
-                      "name": "Checks passed",
-                      "value": trunc(", ".join(passed_names)),
-                      "inline": False,
-                  })
 
           payload = {
               "embeds": [{
