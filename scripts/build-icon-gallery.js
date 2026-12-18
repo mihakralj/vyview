@@ -75,7 +75,8 @@ async function prepareSource(source) {
   if (checksum !== expected) throw new Error(`Integrity mismatch: ${archive}; remove this archive and retry`)
   const destination = path.join(cache, 'packages', source.cache)
   fs.mkdirSync(destination, { recursive: true })
-  execFileSync('tar', ['-xzf', archive, '-C', destination, '--strip-components=1'])
+  const tarBin = fs.existsSync('/usr/bin/tar') ? '/usr/bin/tar' : '/bin/tar'
+  execFileSync(tarBin, ['-xzf', archive, '-C', destination, '--strip-components=1'])
   return destination
 }
 

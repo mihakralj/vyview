@@ -8,9 +8,15 @@
     el.textContent = text
     return el
   }
+  const safePath = href => {
+    if (typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//') || href.startsWith('/\\')) return '/'
+    const url = new URL(href, location.origin)
+    if (url.origin !== location.origin || url.protocol !== location.protocol) return '/'
+    return url.pathname + url.search + url.hash
+  }
   const makeLink = (text, href) => {
     const el = make('a', text)
-    el.href = href
+    el.setAttribute('href', safePath(href))
     return el
   }
   const words = text => text.trim().split(/\s+/).filter(Boolean)
@@ -159,9 +165,11 @@
         }
         const [before, after] = m[2].split('.*')
         if (m[2].slice(1).includes('^') || m[2].slice(0, -1).includes('$')) throw new Error('Use ^ or $ only at the ends of the pattern.')
-        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- bounded dialect (<=96 chars, no groups/repetitions)
+        // bounded dialect (<=96 chars, no groups/repetitions)
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
         const first = new RegExp(before)
-        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- bounded dialect (<=96 chars, no groups/repetitions)
+        // bounded dialect (<=96 chars, no groups/repetitions)
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
         const rest = after === undefined ? null : new RegExp(after)
         const matches = text => {
           const hit = first.exec(text)
@@ -210,9 +218,7 @@
       if (href) {
         remember(result.text)
         if (pipes.length) return table(href, pipes, ticket)
-        const target = new URL(href, location.origin)
-        if (target.origin !== location.origin) return
-        location.assign(target.pathname + target.search + target.hash)
+        location.assign(safePath(href))
         return
       }
       if (!nodes[result.key]?.leaf && children.has(result.key)) {

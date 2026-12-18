@@ -15,7 +15,8 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-cryptographic speedtest payload/jitter
+	// non-cryptographic speedtest payload/jitter
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"net/http"
 	"net/http/httptrace"

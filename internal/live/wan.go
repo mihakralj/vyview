@@ -403,7 +403,7 @@ func speedNote(s wan.SpeedStatus, stored *ring.SpeedPoint) string {
 	var at time.Time
 	switch {
 	case !s.Enabled:
-		return "Speed tests are turned off. The vyview log at startup gives the reason."
+		return "Speed tests are turned off. Each full multi-provider sweep moves several GB over WAN, so scheduled tests stay off by default."
 	case s.HasRun:
 		at = s.Latest.Done
 	case stored != nil:

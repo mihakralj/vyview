@@ -419,6 +419,9 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 					if label != "" {
 						fanName = displayChip + " · " + label
 					}
+					if rpm < 0 || rpm > math.MaxInt32 {
+						continue
+					}
 					fans = append(fans, FanSensor{Name: fanName, RPM: int(rpm)})
 				}
 				if name == "power1_input" {

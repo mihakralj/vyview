@@ -62,8 +62,9 @@ func TestLiveModeDisablesSpeedTests(t *testing.T) {
 		flags []string
 		want  string
 	}{
+		{[]string{"-mode", "live"}, "WAN speed tests: off (-speedtest=false)"},
 		{[]string{"-mode", "live", "-speedtest=false"}, "WAN speed tests: off (-speedtest=false)"},
-		{[]string{"-speedtest-interval", "0"}, "WAN speed tests: off (-speedtest-interval 0)"},
+		{[]string{"-speedtest=true", "-speedtest-interval", "0"}, "WAN speed tests: off (-speedtest-interval 0)"},
 	} {
 		if got := liveStartupLog(t, tc.flags...); !strings.Contains(got, tc.want) {
 			t.Errorf("live mode with %q: log lacks %q:\n%s", tc.flags, tc.want, got)
