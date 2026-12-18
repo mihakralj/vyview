@@ -200,6 +200,10 @@ jobs:
               --sarif --output dist/scan/semgrep.sarif \
               --error
           fi
+          if [[ -f dist/scan/semgrep.sarif ]]; then
+            jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' dist/scan/semgrep.sarif > dist/scan/semgrep.sarif.tmp
+            mv dist/scan/semgrep.sarif.tmp dist/scan/semgrep.sarif
+          fi
 
       - name: Upload Semgrep SARIF
         if: always() && hashFiles('dist/scan/semgrep.sarif') != ''
