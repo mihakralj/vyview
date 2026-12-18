@@ -1,0 +1,117 @@
+rules:
+  - id: vyview-go-no-os-exec
+    languages: [go]
+    severity: ERROR
+    message: "os/exec is forbidden outside internal/exec (docs/architecture/security-and-mcp.md §1)."
+    pattern: |
+      import "os/exec"
+    paths:
+      exclude:
+        - "internal/exec/**"
+        - "**/*_test.go"
+    metadata:
+      category: security
+      technology: [go]
+
+  - id: vyview-go-no-lowlevel-exec
+    languages: [go]
+    severity: ERROR
+    message: "Direct process execution via syscall/os.StartProcess bypasses internal/exec confinement."
+    pattern-either:
+      - pattern: syscall.Exec(...)
+      - pattern: syscall.ForkExec(...)
+      - pattern: os.StartProcess(...)
+    paths:
+      exclude:
+        - "**/*_test.go"
+    metadata:
+      category: security
+      technology: [go]
+
+  - id: vyview-go-no-text-template-in-web
+    languages: [go]
+    severity: ERROR
+    message: "Use html/template instead of text/template in internal/demo to preserve contextual auto-escaping."
+    pattern: |
+      import "text/template"
+    paths:
+      include:
+        - "internal/demo/**"
+      exclude:
+        - "**/*_test.go"
+    metadata:
+      category: security
+      cwe: "CWE-79: Cross-site Scripting (XSS)"
+      technology: [go]
+
+  - id: vyview-go-no-math-rand-in-security
+    languages: [go]
+    severity: ERROR
+    message: "Use crypto/rand instead of math/rand for security-sensitive identifiers, tokens, or keys."
+    pattern-either:
+      - pattern: |
+          import "math/rand"
+      - pattern: |
+          import "math/rand/v2"
+    paths:
+      include:
+        - "internal/auth/**"
+        - "internal/aidiag/**"
+      exclude:
+        - "**/*_test.go"
+    metadata:
+      category: security
+      cwe: "CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator"
+      technology: [go]
+
+  - id: vyview-go-write-confinement
+    languages: [go]
+    severity: WARNING
+    message: "vyview is read-only by construction; filesystem writes are confined to internal/settings, internal/storage, and internal/ring."
+    pattern-either:
+      - pattern: os.WriteFile(...)
+      - pattern: os.Create(...)
+      - pattern: os.CreateTemp(...)
+    paths:
+      exclude:
+        - "internal/settings/**"
+        - "internal/storage/**"
+        - "internal/ring/**"
+        - "**/*_test.go"
+    metadata:
+      category: security
+      technology: [go]
+
+  - id: vyview-js-no-dom-xss-sinks
+    languages: [javascript]
+    severity: ERROR
+    message: "Avoid DOM XSS sinks (innerHTML, outerHTML, document.write, eval, new Function); use textContent or DOM builders."
+    pattern-either:
+      - pattern: $EL.innerHTML = $VAL
+      - pattern: $EL.outerHTML = $VAL
+      - pattern: document.write(...)
+      - pattern: eval(...)
+      - pattern: new Function(...)
+    paths:
+      include:
+        - "frontend/**"
+        - "internal/demo/assets/**"
+      exclude:
+        - "internal/demo/assets/vy-chart.js"
+    metadata:
+      category: security
+      cwe: "CWE-79: Cross-site Scripting (XSS)"
+      technology: [javascript]
+
+  - id: vyview-html-no-inline-handlers
+    languages: [generic]
+    severity: ERROR
+    message: "Inline event handlers violate vyview's strict CSP (docs/architecture/security-and-mcp.md §3)."
+    pattern-regex: '\bon(click|dblclick|load|error|change|input|submit|focus|blur|keydown|keyup|mouseover)\s*='
+    paths:
+      include:
+        - "internal/demo/templates/*.html"
+    metadata:
+      category: security
+      cwe: "CWE-79: Cross-site Scripting (XSS)"
+      technology: [html]

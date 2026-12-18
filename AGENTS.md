@@ -6,6 +6,8 @@ vyview is a read-only, real-time web dashboard for VyOS routers (Go backend, emb
 
 ```bash
 make check             # CSS checks + go test ./...
+make lint              # fast local static checks (vet, golangci-lint, shellcheck, eslint, actionlint, gitleaks)
+make scan              # full local scan (lint + race/coverage, govulncheck, npm audit, semgrep, zizmor, osv, coderabbit)
 make browser           # Playwright browser tests
 make security          # govulncheck + npm audit
 make release-binaries  # linux arm64 + amd64 into dist/
@@ -16,6 +18,7 @@ Toolchain versions are pinned in `mise.toml`.
 
 ## Done means
 
+- Code, script, or workflow change: `make lint` passes (fast local checks; report any skipped sensors).
 - Go change: `go test ./...` passes; UI change: `make browser` passes.
 - Docs-only change: no validation needed beyond link and table sanity.
 - Staged change that alters the binary or its embedded assets: deployed to the test router, with the running digest equal to the build (see Deployment).

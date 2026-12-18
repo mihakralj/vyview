@@ -1,0 +1,408 @@
+name: Scan
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly Monday 06:00 UTC to catch newly disclosed CVEs and rules.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-and-assets:
+    name: Go, Assets & Vulns
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the toolchain pinned in mise.toml
+        id: tools
+        run: |
+          go=$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)
+          node=$(sed -n 's/^node = "\(.*\)"$/\1/p' mise.toml)
+          [[ -n "$go" && -n "$node" ]] || { echo "::error::mise.toml must pin go and node."; exit 1; }
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.tools.outputs.go }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          cache: npm
+
+      - name: Install npm tooling
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Check generated assets and Pro-asset boundary
+        run: |
+          make css
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git status --short
+            echo "::error::Generated assets differ from committed files. Run make css."
+            exit 1
+          fi
+          tracked=$(git ls-files 'icons/pro/**' 'internal/demo/pro_templates/**')
+          if [[ -n "$tracked" ]]; then
+            echo "::error::Forbidden Pro assets tracked in git."
+            exit 1
+          fi
+          npm run test:icons
+
+      - name: Go vet, race tests and coverage
+        run: |
+          mkdir -p dist/scan
+          go vet ./...
+          go test -race -coverprofile=dist/scan/coverage.out ./...
+
+      - name: golangci-lint (SARIF + Checkstyle)
+        id: golangci
+        continue-on-error: true
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          args: --output.sarif.path=dist/scan/golangci-lint.sarif --output.checkstyle.path=dist/scan/golangci-lint.xml
+
+      - name: Upload golangci-lint SARIF
+        if: always() && hashFiles('dist/scan/golangci-lint.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/golangci-lint.sarif
+          category: golangci-lint
+
+      - name: govulncheck (SARIF) and npm audit
+        id: vulns
+        continue-on-error: true
+        run: |
+          mkdir -p dist/scan
+          go tool govulncheck -format sarif ./... > dist/scan/govulncheck.sarif
+          go tool govulncheck ./...
+          npm audit --audit-level=high
+
+      - name: Upload govulncheck SARIF
+        if: always() && hashFiles('dist/scan/govulncheck.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/govulncheck.sarif
+          category: govulncheck
+
+      - name: Upload Go scan artifacts for SonarQube
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scan-go
+          path: dist/scan/
+          if-no-files-found: ignore
+
+      - name: Gate Go sensors
+        if: steps.golangci.outcome == 'failure' || steps.vulns.outcome == 'failure'
+        run: |
+          echo "::error::One or more Go sensors failed (golangci=${{ steps.golangci.outcome }}, vulns=${{ steps.vulns.outcome }})."
+          exit 1
+
+  sast-and-supply-chain:
+    name: SAST, Shell, JS & Supply Chain
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read node version from mise.toml
+        id: tools
+        run: |
+          node=$(sed -n 's/^node = "\(.*\)"$/\1/p' mise.toml)
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          cache: npm
+
+      - name: ShellCheck
+        id: shellcheck
+        continue-on-error: true
+        run: shellcheck -S warning scripts/install.sh scripts/scan.sh
+
+      - name: ESLint (flat config)
+        id: eslint
+        continue-on-error: true
+        run: npx --yes eslint@9 --config eslint.config.mjs .
+
+      - name: actionlint
+        id: actionlint
+        continue-on-error: true
+        uses: raven-actions/actionlint@v2
+
+      - name: zizmor (GitHub Actions security audit)
+        id: zizmor
+        continue-on-error: true
+        uses: zizmorcore/zizmor-action@v0.10.0
+        with:
+          inputs: .github/workflows
+          advanced-security: true
+
+      - name: Semgrep (AppSec Platform CI + vyview.yaml)
+        id: semgrep
+        continue-on-error: true
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          mkdir -p dist/scan
+          python3 -m venv /tmp/semgrep-venv
+          /tmp/semgrep-venv/bin/pip install --quiet semgrep
+          if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output dist/scan/semgrep.sarif
+            /tmp/semgrep-venv/bin/semgrep scan --config .semgrep/vyview.yaml --sarif --output dist/scan/semgrep-vyview.sarif --error
+          else
+            /tmp/semgrep-venv/bin/semgrep scan \
+              --config p/golang \
+              --config p/javascript \
+              --config p/owasp-top-ten \
+              --config p/github-actions \
+              --config .semgrep/vyview.yaml \
+              --sarif --output dist/scan/semgrep.sarif \
+              --error
+          fi
+
+      - name: Upload Semgrep SARIF
+        if: always() && hashFiles('dist/scan/semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/semgrep.sarif
+          category: semgrep
+
+      - name: Upload Semgrep vyview rules SARIF
+        if: always() && hashFiles('dist/scan/semgrep-vyview.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/semgrep-vyview.sarif
+          category: semgrep-vyview
+
+      - name: Gitleaks (secret scan)
+        id: gitleaks
+        continue-on-error: true
+        run: |
+          mkdir -p dist/scan
+          gitleaks_ver="8.24.2"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
+          gitleaks detect --no-git --config .gitleaks.toml --report-format sarif --report-path dist/scan/gitleaks.sarif
+
+      - name: Upload Gitleaks SARIF
+        if: always() && hashFiles('dist/scan/gitleaks.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/gitleaks.sarif
+          category: gitleaks
+
+      - name: OSV-Scanner (Go + npm lockfiles)
+        id: osv
+        continue-on-error: true
+        run: |
+          mkdir -p dist/scan
+          osv_ver="2.0.2"
+          curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${osv_ver}/osv-scanner_linux_amd64" -o /usr/local/bin/osv-scanner
+          chmod +x /usr/local/bin/osv-scanner
+          osv-scanner scan --lockfile=go.mod --lockfile=package-lock.json --format=sarif --output=dist/scan/osv.sarif
+
+      - name: Upload OSV-Scanner SARIF
+        if: always() && hashFiles('dist/scan/osv.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dist/scan/osv.sarif
+          category: osv-scanner
+
+      - name: Upload SAST artifacts for SonarQube
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scan-sast
+          path: dist/scan/
+          if-no-files-found: ignore
+
+      - name: Gate SAST & supply-chain sensors
+        if: >-
+          steps.shellcheck.outcome == 'failure' ||
+          steps.eslint.outcome == 'failure' ||
+          steps.actionlint.outcome == 'failure' ||
+          steps.zizmor.outcome == 'failure' ||
+          steps.semgrep.outcome == 'failure' ||
+          steps.gitleaks.outcome == 'failure' ||
+          steps.osv.outcome == 'failure'
+        run: |
+          echo "::error::One or more sensors failed (shellcheck=${{ steps.shellcheck.outcome }}, eslint=${{ steps.eslint.outcome }}, actionlint=${{ steps.actionlint.outcome }}, zizmor=${{ steps.zizmor.outcome }}, semgrep=${{ steps.semgrep.outcome }}, gitleaks=${{ steps.gitleaks.outcome }}, osv=${{ steps.osv.outcome }})."
+          exit 1
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Go for CodeQL
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+
+      - uses: github/codeql-action/autobuild@v4
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  browser:
+    name: Playwright & Accessibility
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the toolchain pinned in mise.toml
+        id: tools
+        run: |
+          go=$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)
+          node=$(sed -n 's/^node = "\(.*\)"$/\1/p' mise.toml)
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.tools.outputs.go }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          cache: npm
+
+      - name: Install Playwright & run browser suite
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          make browser
+
+  sonarcloud:
+    name: SonarQube Cloud (OIDC)
+    needs: [go-and-assets, sast-and-supply-chain]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: scan-go
+          path: dist/scan
+        continue-on-error: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: scan-sast
+          path: dist/scan
+        continue-on-error: true
+
+      - name: Cache SonarQube packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Authenticate with SonarQube Cloud (US OIDC)
+        uses: SonarSource/sonarqube-auth-action@v1.2
+        id: auth
+        with:
+          sonar-region: us
+
+      - name: SonarQube Cloud Scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_REGION: us
+        with:
+          args: >
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+
+  notify-failure:
+    name: Discord CI Alert
+    needs: [go-and-assets, sast-and-supply-chain, codeql, browser, sonarcloud]
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Notify Discord CI channel
+        env:
+          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DISCORD_BOT_KEY}" ]]; then
+            echo "::warning::DISCORD_BOT_KEY is not set; skipping Discord alert."
+            exit 0
+          fi
+          SHORT_SHA="${SHA:0:7}"
+          RUN_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          PAYLOAD=$(jq -n \
+            --arg title "⚠️ vyview Scan Failed on ${REF_NAME}" \
+            --arg commit "${SHORT_SHA}" \
+            --arg run "[#${RUN_NUMBER}](${RUN_URL})" \
+            '{
+              embeds: [{
+                title: $title,
+                color: 15548997,
+                fields: [
+                  { name: "Commit", value: $commit, inline: true },
+                  { name: "Run", value: $run, inline: true }
+                ]
+              }]
+            }')
+          curl -fsS -o /dev/null -X POST \
+            -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "${PAYLOAD}" \
+            "https://discord.com/api/v10/channels/1519025519327318239/messages"
