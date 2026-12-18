@@ -798,8 +798,15 @@ jobs:
           PY
           )
 
-          curl -fsS -o /dev/null -X POST \
+          HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
+            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyview, 1.0)" \
             -H "Content-Type: application/json" \
             -d "${PAYLOAD}" \
-            "https://discord.com/api/v10/channels/1583526915036282890/messages"
+            "https://discord.com/api/v10/channels/1583526915036282890/messages")
+          if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
+            echo "Discord API returned HTTP ${HTTP_CODE}:" >&2
+            cat /tmp/discord-resp.txt >&2
+            echo >&2
+            exit 1
+          fi
