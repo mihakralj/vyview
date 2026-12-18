@@ -50,7 +50,7 @@ const fileName = (id) => `${id.slice('icon-'.length)}.svg`
 // processing instructions and doctype are rejected rather than skipped.
 function tokenize(text, where) {
   const tag = /<(\/?)([A-Za-z][\w:-]*)((?:\s+[^\s=/>"]+\s*=\s*"[^"<&]*")*)\s*(\/?)>/y
-  const attribute = /([^\s=]+)[ \t]*=[ \t]*"([^"]*)"/g
+  const attribute = /\s+([^\s=/>"]+)[ \t]*=[ \t]*"([^"]*)"/gy
   const tokens = []
   let at = 0
   while (true) {

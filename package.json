@@ -29,6 +29,7 @@
     "@unocss/cli": "66.13.0",
     "echarts": "6.1.0",
     "esbuild": "0.28.2",
+    "eslint": "9.39.5",
     "svgo": "4.1.0",
     "unocss": "66.13.0",
     "uplot": "1.6.32"

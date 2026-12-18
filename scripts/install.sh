@@ -33,7 +33,7 @@ SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
 SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
 # Bandwidth tests asked for by option rather than by default: a binary without them is then an error.
 SPEEDTEST_EXPLICIT=0
-if [ "${VYVIEW_SPEEDTEST:-}" = 1 ]; then SPEEDTEST_EXPLICIT=1; fi
+if [[ "${VYVIEW_SPEEDTEST:-}" = 1 ]]; then SPEEDTEST_EXPLICIT=1; fi
 # Set by check_speedtest_support when the binary has built-in bandwidth tests (-speedtest).
 SPEEDTEST_BUILTIN=0
 
@@ -86,7 +86,7 @@ log()  { printf '[vyview] %s\n' "$*" >&2; }
 warn() { printf '[vyview] WARN: %s\n' "$*" >&2; }
 die()  { printf '[vyview] ERROR: %s\n' "$*" >&2; exit 1; }
 
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)    VERSION="${2:-}"; shift 2 ;;
     --repo)       REPO="${2:-}"; shift 2 ;;
@@ -100,7 +100,7 @@ while [ $# -gt 0 ]; do
     --netspeed)
       warn "--netspeed is deprecated and its path is ignored: the bandwidth providers are built into vyview and run by default."
       SPEEDTEST=1; SPEEDTEST_EXPLICIT=1
-      if [ $# -ge 2 ] && [[ "$2" != -* ]]; then shift 2; else shift; fi ;;
+      if [[ $# -ge 2 ]] && [[ "$2" != -* ]]; then shift 2; else shift; fi ;;
     --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
     --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
     --no-update-check) UPDATE_CHECK=0; shift ;;
@@ -113,28 +113,28 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$UNINSTALL" -eq 1 ] && [ "$RESET_DATA" -eq 1 ]; then
+if [[ "$UNINSTALL" -eq 1 ]] && [[ "$RESET_DATA" -eq 1 ]]; then
   die "--reset-data cannot be combined with --uninstall"
 fi
 
 [[ "$INTERVAL" =~ ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$ ]] ||
   die "Invalid --interval: $INTERVAL (expected a Go duration such as 1s or 500ms)"
 
-if [ -n "$DATA_DIR" ]; then
+if [[ -n "$DATA_DIR" ]]; then
   [[ "$DATA_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$DATA_DIR" != *..* ]] ||
     die "Invalid --data-dir: $DATA_DIR (expected an absolute path without spaces or metacharacters)"
 fi
 
-if [ "$UNINSTALL" -eq 0 ] && [ "$RESET_DATA" -eq 0 ]; then
-  if [ -n "${VYVIEW_NETSPEED:-}" ]; then
+if [[ "$UNINSTALL" -eq 0 ]] && [[ "$RESET_DATA" -eq 0 ]]; then
+  if [[ -n "${VYVIEW_NETSPEED:-}" ]]; then
     warn "VYVIEW_NETSPEED is deprecated and ignored: the bandwidth tests are built into vyview and run by default."
   fi
   [[ "$SPEEDTEST" =~ ^[01]$ ]] || die "Invalid VYVIEW_SPEEDTEST: $SPEEDTEST (expected 0 or 1)"
-  if [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; then
-    [ "$SPEEDTEST" -eq 1 ] || die "--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)"
+  if [[ -n "$SPEEDTEST_PROVIDERS" ]] || [[ -n "$SPEEDTEST_INTERVAL" ]]; then
+    [[ "$SPEEDTEST" -eq 1 ]] || die "--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)"
     SPEEDTEST_EXPLICIT=1
   fi
-  if [ -n "$SPEEDTEST_PROVIDERS" ]; then
+  if [[ -n "$SPEEDTEST_PROVIDERS" ]]; then
     IFS=, read -ra _providers <<<"${SPEEDTEST_PROVIDERS},"
     for _p in "${_providers[@]}"; do
       case "$_p" in
@@ -147,7 +147,7 @@ if [ "$UNINSTALL" -eq 0 ] && [ "$RESET_DATA" -eq 0 ]; then
     die "Invalid --speedtest-interval: $SPEEDTEST_INTERVAL (expected a Go duration such as 1h or 90m)"
 fi
 
-[ "$(id -u)" -eq 0 ] || die "Please run as root (e.g., sudo bash ...)."
+[[ "$(id -u)" -eq 0 ]] || die "Please run as root (e.g., sudo bash ...)."
 
 case "$AUTH_MODE" in
   vyos|mtls|off) ;;
@@ -163,13 +163,13 @@ detect_arch() {
 }
 
 detect_data_dir() {
-  if [ -n "$DATA_DIR" ]; then
+  if [[ -n "$DATA_DIR" ]]; then
     echo "$DATA_DIR"
     return
   fi
-  if [ -d /usr/lib/live/mount/persistence ]; then
+  if [[ -d /usr/lib/live/mount/persistence ]]; then
     echo "/usr/lib/live/mount/persistence/vyview"
-  elif [ -d /lib/live/mount/persistence ]; then
+  elif [[ -d /lib/live/mount/persistence ]]; then
     echo "/lib/live/mount/persistence/vyview"
   else
     echo "/var/lib/vyview"
@@ -177,7 +177,7 @@ detect_data_dir() {
 }
 
 nginx_bin() {
-  if [ -x /usr/sbin/nginx ]; then
+  if [[ -x /usr/sbin/nginx ]]; then
     echo /usr/sbin/nginx
   elif command -v nginx >/dev/null 2>&1; then
     command -v nginx
@@ -187,7 +187,7 @@ nginx_bin() {
 }
 
 remove_bootup_hook() {
-  [ -f "$BOOTUP_SCRIPT" ] || return 0
+  [[ -f "$BOOTUP_SCRIPT" ]] || return 0
   if grep -q '# BEGIN VYVIEW' "$BOOTUP_SCRIPT"; then
     sed -i '/# BEGIN VYVIEW/,/# END VYVIEW/d' "$BOOTUP_SCRIPT"
     log "Removed vyview boot hook from $BOOTUP_SCRIPT"
@@ -209,16 +209,16 @@ do_uninstall() {
   remove_legacy_netspeed
   systemctl daemon-reload 2>/dev/null || true
 
-  if [ "$SKIP_NGINX" -eq 0 ]; then
+  if [[ "$SKIP_NGINX" -eq 0 ]]; then
     rm -f "$NGINX_SNIPPET"
     for f in "$NGINX_SITE" "$VYOS_NGINX_TMPL"; do
-      if [ -f "$f" ] && grep -q 'include snippets/vyview.conf;' "$f"; then
+      if [[ -f "$f" ]] && grep -q 'include snippets/vyview.conf;' "$f"; then
         sed -i '/include snippets\/vyview\.conf;/d' "$f"
       fi
     done
     local ng
     ng="$(nginx_bin)"
-    if [ -n "$ng" ] && "$ng" -t >/dev/null 2>&1; then
+    if [[ -n "$ng" ]] && "$ng" -t >/dev/null 2>&1; then
       systemctl is-active --quiet nginx && systemctl reload nginx || true
     fi
   fi
@@ -230,13 +230,13 @@ do_uninstall() {
   local ddir
   ddir="$(detect_data_dir)"
   log "vyview removed."
-  if [ -d "$ddir" ]; then
+  if [[ -d "$ddir" ]]; then
     log "Historical datastore preserved at $ddir (delete manually if no longer needed)."
   fi
   exit 0
 }
 
-if [ "$UNINSTALL" -eq 1 ]; then
+if [[ "$UNINSTALL" -eq 1 ]]; then
   do_uninstall
 fi
 
@@ -246,7 +246,7 @@ fi
 ring_holders() {
   local fd pids=""
   for fd in /proc/[0-9]*/fd/*; do
-    if [ "$fd" -ef "$1" ]; then
+    if [[ "$fd" -ef "$1" ]]; then
       fd="${fd#/proc/}"
       pids="${pids:+$pids }${fd%%/*}"
     fi
@@ -259,22 +259,22 @@ do_reset_data() {
   local was_active=0
   ddir="$(detect_data_dir)"
   ring="$ddir/vyview.ring"
-  [ -f "$ring" ] || die "No datastore at $ring (pass the same --data-dir as at install)."
+  [[ -f "$ring" ]] || die "No datastore at $ring (pass the same --data-dir as at install)."
   backup="$ring.$(date -u +%Y%m%dT%H%M%SZ).bak"
-  [ ! -e "$backup" ] || die "Backup $backup already exists; try again in a second."
+  [[ ! -e "$backup" ]] || die "Backup $backup already exists; try again in a second."
   if systemctl is-active --quiet vyview.service; then
     was_active=1
     systemctl stop vyview.service
   fi
   local holders
   holders="$(ring_holders "$ring")"
-  if [ -n "$holders" ]; then
-    [ "$was_active" -eq 0 ] || systemctl start vyview.service
+  if [[ -n "$holders" ]]; then
+    [[ "$was_active" -eq 0 ]] || systemctl start vyview.service
     die "$ring is still open by PID(s) $holders, which vyview.service does not manage. Stop the service that runs them and try again."
   fi
   mv -- "$ring" "$backup"
   log "Moved $ring to $backup. Delete it when no longer needed."
-  if [ "$was_active" -eq 1 ]; then
+  if [[ "$was_active" -eq 1 ]]; then
     systemctl start vyview.service
     log "vyview restarted with an empty datastore: all retained metrics are cleared."
   else
@@ -283,7 +283,7 @@ do_reset_data() {
   exit 0
 }
 
-if [ "$RESET_DATA" -eq 1 ]; then
+if [[ "$RESET_DATA" -eq 1 ]]; then
   do_reset_data
 fi
 
@@ -292,10 +292,10 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 verify_elf() {
   local f="$1"
-  [ -s "$f" ] || die "Downloaded binary is empty: $f"
+  [[ -s "$f" ]] || die "Downloaded binary is empty: $f"
   local magic
   magic="$(od -An -tx1 -N4 "$f" | tr -d ' \n')"
-  [ "$magic" = "7f454c46" ] || die "File is not a valid Linux ELF binary: $f (check release asset or token)"
+  [[ "$magic" = "7f454c46" ]] || die "File is not a valid Linux ELF binary: $f (check release asset or token)"
 }
 
 verify_elf_arch() {
@@ -305,7 +305,7 @@ verify_elf_arch() {
     amd64) want=62 ;;
   esac
   machine="$(od -An -tu2 -j18 -N2 "$f" | tr -d ' \n')"
-  [ "$machine" = "$want" ] || die "$f is not a linux/${arch} binary (ELF machine ${machine})"
+  [[ "$machine" = "$want" ]] || die "$f is not a linux/${arch} binary (ELF machine ${machine})"
 }
 
 download_release_binary() {
@@ -314,10 +314,10 @@ download_release_binary() {
   local out="$TMPDIR/$asset"
   command -v curl >/dev/null 2>&1 || die "curl is required to download release binaries."
 
-  if [ -n "$TOKEN" ]; then
+  if [[ -n "$TOKEN" ]]; then
     # Authenticated GitHub API download (works for both private and public repos).
     local api_url
-    if [ "$VERSION" = "latest" ]; then
+    if [[ "$VERSION" = "latest" ]]; then
       api_url="https://api.github.com/repos/${REPO}/releases/latest"
     else
       api_url="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
@@ -338,7 +338,7 @@ download_release_binary() {
     else
       die "python3 is required to parse GitHub API metadata when using --token"
     fi
-    [ -n "$asset_url" ] || die "Release ${VERSION} in ${REPO} has no asset named ${asset}"
+    [[ -n "$asset_url" ]] || die "Release ${VERSION} in ${REPO} has no asset named ${asset}"
 
     log "Downloading ${asset}..."
     curl --proto '=https' --tlsv1.2 -fsSL \
@@ -346,7 +346,7 @@ download_release_binary() {
       -H "Accept: application/octet-stream" \
       "$asset_url" -o "$out" || die "Failed to download ${asset}"
 
-    [ -n "$sums_url" ] || die "Release ${VERSION} in ${REPO} has no SHA256SUMS asset; refusing unverified binary."
+    [[ -n "$sums_url" ]] || die "Release ${VERSION} in ${REPO} has no SHA256SUMS asset; refusing unverified binary."
     command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify downloaded binaries."
     curl --proto '=https' --tlsv1.2 -fsSL -K "$curl_cfg" -H "Accept: application/octet-stream" "$sums_url" -o "$TMPDIR/SHA256SUMS" ||
       die "Failed to download SHA256SUMS; refusing unverified binary."
@@ -354,7 +354,7 @@ download_release_binary() {
   else
     # Public GitHub Release direct download.
     local base_url
-    if [ "$VERSION" = "latest" ]; then
+    if [[ "$VERSION" = "latest" ]]; then
       base_url="https://github.com/${REPO}/releases/latest/download"
     else
       base_url="https://github.com/${REPO}/releases/download/${VERSION}"
@@ -376,11 +376,11 @@ verify_checksum() {
   local file="$1" asset="$2" sums="$3"
   local expected actual
   expected="$(awk -v name="$asset" '$2 == name || $2 == "dist/" name || $2 == "*" name { print $1; exit }' "$sums")"
-  if [ -z "$expected" ]; then
+  if [[ -z "$expected" ]]; then
     die "Asset ${asset} not listed in SHA256SUMS; refusing unverified binary."
   fi
   actual="$(sha256sum "$file" | awk '{print $1}')"
-  if [ "$actual" != "$expected" ]; then
+  if [[ "$actual" != "$expected" ]]; then
     die "SHA-256 mismatch for ${asset}: got ${actual}, expected ${expected}"
   fi
   log "SHA-256 verified (${actual:0:12}…)"
@@ -389,7 +389,7 @@ verify_checksum() {
 install_binary() {
   local src="$1"
   systemctl stop vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
-  if [ "$(realpath "$src")" != "$(realpath -m "$BIN_PATH")" ]; then
+  if [[ "$(realpath "$src")" != "$(realpath -m "$BIN_PATH")" ]]; then
     install -m 0755 "$src" "$BIN_PATH"
   fi
   log "Installed binary at $BIN_PATH"
@@ -405,8 +405,8 @@ check_speedtest_support() {
     SPEEDTEST_BUILTIN=1
     return 0
   fi
-  [ "$SPEEDTEST" -eq 1 ] || return 0
-  [ "$SPEEDTEST_EXPLICIT" -eq 0 ] ||
+  [[ "$SPEEDTEST" -eq 1 ]] || return 0
+  [[ "$SPEEDTEST_EXPLICIT" -eq 0 ]] ||
     die "$1 has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected."
   warn "$1 has no built-in bandwidth tests (releases up to v0.1.8); installing it without them."
 }
@@ -414,10 +414,10 @@ check_speedtest_support() {
 # speedtest_flags <prefix> prints the provider and interval options for vyview ("-") or this installer ("--").
 speedtest_flags() {
   local p="$1" out=""
-  if [ -n "$SPEEDTEST_PROVIDERS" ]; then
+  if [[ -n "$SPEEDTEST_PROVIDERS" ]]; then
     out="${out} ${p}speedtest-providers ${SPEEDTEST_PROVIDERS}"
   fi
-  if [ -n "$SPEEDTEST_INTERVAL" ]; then
+  if [[ -n "$SPEEDTEST_INTERVAL" ]]; then
     out="${out} ${p}speedtest-interval ${SPEEDTEST_INTERVAL}"
   fi
   printf '%s' "$out"
@@ -434,13 +434,13 @@ setup_storage() {
 }
 
 configure_sysctl() {
-  if [ -d /etc/sysctl.d ]; then
+  if [[ -d /etc/sysctl.d ]]; then
     cat > /etc/sysctl.d/90-vyview.conf <<'EOF'
 # vyview telemetry prerequisite (read-only conntrack byte accounting)
 net.netfilter.nf_conntrack_acct = 1
 EOF
   fi
-  if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
+  if [[ -w /proc/sys/net/netfilter/nf_conntrack_acct ]]; then
     printf '1\n' > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
   fi
   log "Enabled nf_conntrack_acct=1."
@@ -557,9 +557,9 @@ EOF
   # about 5 Gb/s) of cgroup memory; MemoryMax=256M leaves headroom above that. OOMPolicy=continue
   # keeps the dashboard up if a short-lived read-only helper (journalctl, vtysh, nft) is OOM-killed.
   local speed_flags="" memory_max="64M" update_flags=""
-  [ "$UPDATE_CHECK" -eq 1 ] || update_flags=" -update-url none"
-  if [ "$SPEEDTEST_BUILTIN" -eq 1 ]; then
-    if [ "$SPEEDTEST" -eq 1 ]; then
+  [[ "$UPDATE_CHECK" -eq 1 ]] || update_flags=" -update-url none"
+  if [[ "$SPEEDTEST_BUILTIN" -eq 1 ]]; then
+    if [[ "$SPEEDTEST" -eq 1 ]]; then
       speed_flags=" -speedtest=true$(speedtest_flags -)"
       memory_max="256M"
     else
@@ -570,7 +570,7 @@ EOF
   local web_group="$run_group"
   if getent group www-data >/dev/null 2>&1; then
     web_group="www-data"
-    if [ "$run_group" != "www-data" ]; then
+    if [[ "$run_group" != "www-data" ]]; then
       supp_groups="${run_group}${supp_groups:+ $supp_groups}"
     fi
   fi
@@ -615,7 +615,7 @@ EOF
 patch_nginx_file() {
   local f="$1"
   local use_http2_directive="$2"
-  [ -f "$f" ] || return 0
+  [[ -f "$f" ]] || return 0
 
   if ! grep -q 'include snippets/vyview.conf;' "$f"; then
     if grep -q 'error_page 497' "$f"; then
@@ -626,7 +626,7 @@ patch_nginx_file() {
     fi
   fi
 
-  if [ "$use_http2_directive" = "1" ]; then
+  if [[ "$use_http2_directive" = "1" ]]; then
     grep -q 'http2 on;' "$f" || sed -i '/include snippets\/vyview\.conf;/i\    http2 on;' "$f"
   else
     sed -i -E 's/^([[:space:]]*listen[[:space:]].*ssl);$/\1 http2;/' "$f"
@@ -636,7 +636,7 @@ patch_nginx_file() {
 configure_nginx() {
   local ng
   ng="$(nginx_bin)"
-  if [ -z "$ng" ]; then
+  if [[ -z "$ng" ]]; then
     warn "nginx not found; skipping VyOS service https integration."
     return 0
   fi
@@ -700,23 +700,23 @@ EOF
   local use_http2_dir=0
   local ng_ver
   ng_ver="$("$ng" -v 2>&1 | sed -nE 's/.*nginx\/([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')"
-  if [ -n "$ng_ver" ]; then
+  if [[ -n "$ng_ver" ]]; then
     local maj min pat
     IFS=. read -r maj min pat <<< "$ng_ver"
-    if [ "$maj" -gt 1 ] || { [ "$maj" -eq 1 ] && [ "$min" -gt 25 ]; } || { [ "$maj" -eq 1 ] && [ "$min" -eq 25 ] && [ "${pat:-0}" -ge 1 ]; }; then
+    if [[ "$maj" -gt 1 ]] || { [[ "$maj" -eq 1 ]] && [[ "$min" -gt 25 ]]; } || { [[ "$maj" -eq 1 ]] && [[ "$min" -eq 25 ]] && [[ "${pat:-0}" -ge 1 ]]; }; then
       use_http2_dir=1
     fi
   fi
 
   # Backup before editing so we can roll back if nginx -t fails.
   local site_bak="" tmpl_bak=""
-  if [ -f "$NGINX_SITE" ]; then
+  if [[ -f "$NGINX_SITE" ]]; then
     site_bak="$TMPDIR/default.bak"
     cp "$NGINX_SITE" "$site_bak"
     patch_nginx_file "$NGINX_SITE" "$use_http2_dir"
   fi
-  if [ -f "$VYOS_NGINX_TMPL" ]; then
-    [ -f "${VYOS_NGINX_TMPL}.orig" ] || cp "$VYOS_NGINX_TMPL" "${VYOS_NGINX_TMPL}.orig"
+  if [[ -f "$VYOS_NGINX_TMPL" ]]; then
+    [[ -f "${VYOS_NGINX_TMPL}.orig" ]] || cp "$VYOS_NGINX_TMPL" "${VYOS_NGINX_TMPL}.orig"
     tmpl_bak="$TMPDIR/nginx.default.j2.bak"
     cp "$VYOS_NGINX_TMPL" "$tmpl_bak"
     patch_nginx_file "$VYOS_NGINX_TMPL" "$use_http2_dir"
@@ -724,8 +724,8 @@ EOF
 
   if ! "$ng" -t >/dev/null 2>&1; then
     warn "nginx config test failed; rolling back Nginx changes."
-    [ -n "$site_bak" ] && cp "$site_bak" "$NGINX_SITE"
-    [ -n "$tmpl_bak" ] && cp "$tmpl_bak" "$VYOS_NGINX_TMPL"
+    [[ -n "$site_bak" ]] && cp "$site_bak" "$NGINX_SITE"
+    [[ -n "$tmpl_bak" ]] && cp "$tmpl_bak" "$VYOS_NGINX_TMPL"
     rm -f "$NGINX_SNIPPET"
     "$ng" -t || true
     die "Aborted Nginx integration to keep existing HTTPS service intact."
@@ -747,28 +747,28 @@ installer_accepts_hook_options() {
   # The hook passes --no-speedtest or relies on bandwidth tests being on by default. An installer
   # without --no-speedtest predates that default and would give vyview too little memory for them.
   grep -qE '^[[:space:]]+--no-speedtest([[:space:]]|$)' <<<"$help" || return 1
-  if [ "$UPDATE_CHECK" -eq 0 ]; then
+  if [[ "$UPDATE_CHECK" -eq 0 ]]; then
     grep -qE '^[[:space:]]+--no-update-check([[:space:]]|$)' <<<"$help" || return 1
   fi
 }
 
 install_upgrade_persistence() {
-  [ -d /config/user-data ] || return 0
+  [[ -d /config/user-data ]] || return 0
   mkdir -p "$CONFIG_PERSIST_DIR" /config/scripts
 
   # Avoid copying over ourselves when invoked from the bootup hook.
-  if [ "$BIN_PATH" != "${CONFIG_PERSIST_DIR}/vyview" ]; then
+  if [[ "$BIN_PATH" != "${CONFIG_PERSIST_DIR}/vyview" ]]; then
     install -m 0755 "$BIN_PATH" "${CONFIG_PERSIST_DIR}/vyview"
   fi
-  if [ -f "${BASH_SOURCE[0]:-}" ]; then
-    if [ "$(realpath "${BASH_SOURCE[0]}")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/install.sh")" ]; then
+  if [[ -f "${BASH_SOURCE[0]:-}" ]]; then
+    if [[ "$(realpath "${BASH_SOURCE[0]}")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/install.sh")" ]]; then
       install -m 0755 "${BASH_SOURCE[0]}" "${CONFIG_PERSIST_DIR}/install.sh"
     fi
   else
     # Piped via `curl ... | sudo bash`, so there is no local script file to copy.
     # Never fetch and execute an unpinned branch as root; keep a verified existing
     # persisted copy or ask the operator to re-run from a local verified install.sh.
-    if [ -x "${CONFIG_PERSIST_DIR}/install.sh" ] && installer_accepts_hook_options "${CONFIG_PERSIST_DIR}/install.sh"; then
+    if [[ -x "${CONFIG_PERSIST_DIR}/install.sh" ]] && installer_accepts_hook_options "${CONFIG_PERSIST_DIR}/install.sh"; then
       warn "Running from stdin; keeping existing ${CONFIG_PERSIST_DIR}/install.sh for upgrade persistence."
     else
       warn "Could not save install.sh in ${CONFIG_PERSIST_DIR} when piped via stdin; re-run from a local verified copy of install.sh to enable automatic post-upgrade reinstall."
@@ -776,13 +776,13 @@ install_upgrade_persistence() {
   fi
 
   local speed_args=" --no-speedtest" update_args=""
-  [ "$UPDATE_CHECK" -eq 1 ] || update_args=" --no-update-check"
-  if [ "$SPEEDTEST" -eq 1 ]; then
+  [[ "$UPDATE_CHECK" -eq 1 ]] || update_args=" --no-update-check"
+  if [[ "$SPEEDTEST" -eq 1 ]]; then
     speed_args=" --speedtest$(speedtest_flags --)"
   fi
   rm -f "${CONFIG_PERSIST_DIR}/netspeed"
 
-  if [ ! -f "$BOOTUP_SCRIPT" ]; then
+  if [[ ! -f "$BOOTUP_SCRIPT" ]]; then
     printf '#!/bin/sh\n' > "$BOOTUP_SCRIPT"
     chmod 0755 "$BOOTUP_SCRIPT"
   fi
@@ -818,8 +818,8 @@ main() {
   run_group="vyattacfg"
   getent group "$run_group" >/dev/null 2>&1 || run_group="$(id -gn "$run_user")"
 
-  if [ -n "$LOCAL_BIN" ]; then
-    [ -f "$LOCAL_BIN" ] || die "Local binary not found: $LOCAL_BIN"
+  if [[ -n "$LOCAL_BIN" ]]; then
+    [[ -f "$LOCAL_BIN" ]] || die "Local binary not found: $LOCAL_BIN"
     verify_elf "$LOCAL_BIN"
     src_bin="$LOCAL_BIN"
     log "Installing vyview from local binary: $LOCAL_BIN (${arch})"
@@ -829,12 +829,12 @@ main() {
   fi
   verify_elf_arch "$src_bin" "$arch"
   # The checks below run the binary before it is installed; curl saves downloads as 0644.
-  if [ ! -x "$src_bin" ]; then
+  if [[ ! -x "$src_bin" ]]; then
     install -m 0755 "$src_bin" "$TMPDIR/vyview-candidate"
     src_bin="$TMPDIR/vyview-candidate"
   fi
 
-  if [ "$UPDATE_CHECK" -eq 0 ]; then
+  if [[ "$UPDATE_CHECK" -eq 0 ]]; then
     # Releases before the update check reject -update-url and would leave the unit failing.
     "$src_bin" -version >/dev/null 2>&1 ||
       die "--no-update-check needs a vyview build that has the update check (\`vyview -version\` must run)"
@@ -848,11 +848,11 @@ main() {
   remove_legacy_netspeed
   install_systemd_units "$ddir" "$run_user" "$run_group"
 
-  if [ "$SKIP_NGINX" -eq 0 ]; then
+  if [[ "$SKIP_NGINX" -eq 0 ]]; then
     configure_nginx
   fi
 
-  if [ "$PERSIST_UPGRADE" -eq 1 ]; then
+  if [[ "$PERSIST_UPGRADE" -eq 1 ]]; then
     install_upgrade_persistence
   fi
 
@@ -860,7 +860,7 @@ main() {
   if systemctl is-active --quiet vyview.service && systemctl is-active --quiet vyview-probe.service && systemctl is-active --quiet vyview-podman.service; then
     log "Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
-    if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
+    if [[ "$SPEEDTEST_BUILTIN" -eq 1 ]] && [[ "$SPEEDTEST" -eq 1 ]]; then
       log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,apple,mlab,cloudflare}; empty history starts an immediate sweep with 2m cooldowns, then one provider every ${SPEEDTEST_INTERVAL:-1h} on the hour, once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
     fi
   else
