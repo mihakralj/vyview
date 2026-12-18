@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-cryptographic probe jitter
+	// non-cryptographic probe jitter
+	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"net/netip"
 	"os"

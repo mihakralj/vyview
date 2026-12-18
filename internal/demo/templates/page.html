@@ -131,7 +131,13 @@
               {{end}}
             </tbody>
           </table>
-        </div>{{else if not .TabNote}}<p class="empty">No providers are configured.</p>{{end}}
+        </div>{{else}}<h3 id="enable-speedtest-title">How to enable bandwidth tests</h3>
+        <p>vyview is read-only, so enabling scheduled WAN tests is configured on the router. Each full multi-provider sweep moves several GB over WAN and needs <code>MemoryMax=256M</code> on the systemd unit.</p>
+        <p class="muted">Re-run the installer on the router with <code>--speedtest</code> (optionally add <code>--speedtest-interval 1h</code> or <code>--speedtest-providers ookla,cloudflare</code>):</p>
+        <div class="copy-row"><code><span aria-hidden="true">$ </span>curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest</code><button type="button" class="copy-icon-btn" data-copy="curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest" aria-describedby="enable-speedtest-title" aria-label="Copy installer command" title="Copy installer command"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button></div>
+        <p class="muted">If you manage <code>vyview.service</code> or a preview unit directly, start <code>vyview</code> with <code>-speedtest=true</code>, raise <code>MemoryMax=256M</code> with <code>OOMPolicy=continue</code>, and restart the service:</p>
+        <div class="copy-row"><code><span aria-hidden="true">$ </span>sudo systemctl edit vyview.service &amp;&amp; sudo systemctl restart vyview.service</code><button type="button" class="copy-icon-btn" data-copy="sudo systemctl edit vyview.service && sudo systemctl restart vyview.service" aria-describedby="enable-speedtest-title" aria-label="Copy systemctl command" title="Copy systemctl command"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button></div>
+        <p data-copy-status role="status"></p>{{end}}
       </section>{{end}}
       {{if .SummaryMetrics}}<section aria-label="Snapshot summary">
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">

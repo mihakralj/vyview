@@ -78,6 +78,8 @@
     </span>
     {{if .User}}<div class="account-controls">
       <span class="account-name" title="{{.User}}">{{.User}}</span>
+      <!-- Go html/template with explicit CSRF token, not Django -->
+      <!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
       {{if .LogoutCSRF}}<form method="post" action="/logout" class="logout-form">
         <input type="hidden" name="csrf" value="{{.LogoutCSRF}}">
         <button type="submit" class="logout-btn" aria-label="Sign out" title="Sign out"><svg aria-hidden="true" focusable="false"><use href="#icon-logout"></use></svg></button>

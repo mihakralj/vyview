@@ -71,6 +71,8 @@
           </form>
         </section>
         <noscript><p class="muted" role="status">AI Diagnostics requires JavaScript to send read-only requests without storing keys or prompts on the router.</p></noscript>
+        <!-- Go html/template intercepted by ai.js fetch with CSRF header, not Django -->
+        <!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
         <form id="ai-connection" method="post" action="/ai-diagnostics" autocomplete="off">
           <fieldset id="ai-connection-fields" class="ai-fields">
             <legend>Use an API key</legend>

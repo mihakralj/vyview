@@ -47,8 +47,8 @@ func main() {
 	dataPath := flags.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flags.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
 	probeSock := flags.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
-	speedTests := flags.Bool("speedtest", true, "run scheduled WAN bandwidth tests in live mode once an internet connection is detected; each full run moves several GB (-speedtest=false turns them off)")
-	netspeedBin := flags.String("netspeed", "", "deprecated and ignored: the speed-test providers are built in and on by default")
+	speedTests := flags.Bool("speedtest", false, "run scheduled WAN bandwidth tests in live mode once an internet connection is detected; each full run moves several GB (off by default; -speedtest=true turns them on)")
+	netspeedBin := flags.String("netspeed", "", "deprecated and ignored: the speed-test providers are built in; use -speedtest=true to turn them on")
 	speedInterval := flags.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
 	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,apple,mlab,cloudflare; waveform runs only when listed)")
 	podmanState := flags.String("podman-state", containers.DefaultStatePath, "Podman snapshot file written by podman-export mode and read by probe mode")
@@ -111,7 +111,7 @@ func main() {
 	}
 
 	var ringFile *storage.RingFile
-	listenDesc := "http://" + *addr
+	listenDesc := *addr
 	if *unixSock != "" {
 		listenDesc = "unix://" + *unixSock
 	}
@@ -153,7 +153,7 @@ func main() {
 	}
 	go diagCol.Run(ctx)
 	if *netspeedBin != "" {
-		log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
+		log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in; use -speedtest=true to turn them on")
 	}
 	prefs := settings.Memory()
 	if targetPath != "" && targetPath != "none" {

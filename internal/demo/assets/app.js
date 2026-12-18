@@ -435,17 +435,25 @@ if (document.querySelector('#log-sources')) {
   let pending
   let countPoll
   // A cold count scan renders a placeholder; refetch only the cards until it finishes.
+  const allowedLogParams = new Set(['sources', 'priority', 'window', 'newer', 'older', 'tab', 'scenario', 'scoutTheme', 'range'])
+  const currentLogPath = () => {
+    const url = new URL('/logs', window.location.origin)
+    for (const [k, v] of new URLSearchParams(window.location.search)) {
+      if (allowedLogParams.has(k)) url.searchParams.set(k, v)
+    }
+    return url.pathname + url.search
+  }
   const pollCounts = (attempt = 0) => {
     clearTimeout(countPoll)
     if (!main.querySelector('[data-log-pending]') || attempt >= 90) return
-    const href = window.location.pathname + window.location.search
+    const href = currentLogPath()
     countPoll = setTimeout(async () => {
       try {
         const response = await fetch(href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
         if (!response.ok || response.redirected) throw new Error(`HTTP ${response.status}`)
         const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('#log-sources')
         const current = main.querySelector('#log-sources')
-        if (pending || href !== window.location.pathname + window.location.search || !next || !current) return
+        if (pending || href !== currentLogPath() || !next || !current) return
         if (!next.querySelector('[data-log-pending]')) {
           const focused = document.activeElement?.closest('#log-sources') ? document.activeElement.dataset.logNav : ''
           current.replaceWith(next)

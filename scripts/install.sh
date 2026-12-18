@@ -10,7 +10,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
-#   sudo bash scripts/install.sh --no-speedtest          # without the hourly bandwidth tests
+#   sudo bash scripts/install.sh --speedtest             # enable the hourly bandwidth tests
 #   sudo bash scripts/install.sh --reset-data            # clear history: start over with an empty vyview.ring
 #   sudo bash scripts/install.sh --uninstall
 
@@ -28,7 +28,7 @@ SKIP_NGINX=0
 UPDATE_CHECK=1
 UNINSTALL=0
 RESET_DATA=0
-SPEEDTEST="${VYVIEW_SPEEDTEST:-1}"
+SPEEDTEST="${VYVIEW_SPEEDTEST:-0}"
 SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
 SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
 # Bandwidth tests asked for by option rather than by default: a binary without them is then an error.
@@ -62,11 +62,10 @@ Options:
   --auth <mode>       Auth mode: vyos (default), mtls, or off
   --interval <dur>    Telemetry sample interval (default: 500ms)
   --data-dir <path>   Override persistent vyview.ring directory
-  --no-speedtest      Turn off the scheduled bandwidth tests, which are on by default
-                      and run once an internet connection is detected (each full
-                      run moves several GB)
-  --speedtest         Run the bandwidth tests (the default); fails if the selected
-                      vyview release has none
+  --no-speedtest      Keep scheduled bandwidth tests off (the default)
+  --speedtest         Enable scheduled bandwidth tests once an internet connection
+                      is detected (each full run moves several GB); fails if the
+                      selected vyview release has none
   --speedtest-providers <list>
                       Comma-separated providers: ookla, fast, fastly, apple,
                       mlab, cloudflare, waveform (default: all but waveform)
@@ -561,7 +560,7 @@ EOF
   [ "$UPDATE_CHECK" -eq 1 ] || update_flags=" -update-url none"
   if [ "$SPEEDTEST_BUILTIN" -eq 1 ]; then
     if [ "$SPEEDTEST" -eq 1 ]; then
-      speed_flags="$(speedtest_flags -)"
+      speed_flags=" -speedtest=true$(speedtest_flags -)"
       memory_max="256M"
     else
       speed_flags=" -speedtest=false"
@@ -779,7 +778,7 @@ install_upgrade_persistence() {
   local speed_args=" --no-speedtest" update_args=""
   [ "$UPDATE_CHECK" -eq 1 ] || update_args=" --no-update-check"
   if [ "$SPEEDTEST" -eq 1 ]; then
-    speed_args="$(speedtest_flags --)"
+    speed_args=" --speedtest$(speedtest_flags --)"
   fi
   rm -f "${CONFIG_PERSIST_DIR}/netspeed"
 

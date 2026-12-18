@@ -261,8 +261,7 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 	defer cancelPhase(nil)
 	workerCtx, cancelWorkers := context.WithCancel(phaseCtx)
 	defer cancelWorkers()
-	// nosemgrep: trailofbits.go.waitgroup-add-called-inside-goroutine.waitgroup-add-called-inside-goroutine -- Wait() synchronizes on <-startWorkersDone before waiting
-	var workers sync.WaitGroup
+	workerFinished := make(chan struct{}, estimation.Streams)
 	var activeWorkers atomic.Int64
 	var refusal atomic.Pointer[string] // first rate_limited or http_status that stopped a worker
 
@@ -270,7 +269,7 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 	r.dashboard.active(r.config.timings.loaded)
 
 	worker := func(stream int) {
-		defer workers.Done()
+		defer func() { workerFinished <- struct{}{} }()
 		activeWorkers.Add(1)
 		defer activeWorkers.Add(-1)
 		for {
@@ -293,14 +292,15 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 			}
 		}
 	}
-	startWorkersDone := make(chan struct{})
+	workersDone := make(chan struct{})
 	go func() {
-		defer close(startWorkersDone)
+		defer close(workersDone)
+		started := 0
 		for stream := 0; stream < estimation.Streams; stream++ {
 			if workerCtx.Err() != nil {
-				return
+				break
 			}
-			workers.Add(1)
+			started++
 			go worker(stream)
 			if stream+1 < estimation.Streams {
 				timer := time.NewTimer(time.Duration(estimation.UpdateMS * float64(time.Millisecond)))
@@ -313,16 +313,13 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 						default:
 						}
 					}
-					return
+					stream = estimation.Streams
 				}
 			}
 		}
-	}()
-	workersDone := make(chan struct{})
-	go func() {
-		<-startWorkersDone
-		workers.Wait()
-		close(workersDone)
+		for range started {
+			<-workerFinished
+		}
 	}()
 	workersDoneChannel := (<-chan struct{})(workersDone)
 	firstChannel := (<-chan struct{})(collector.first)
@@ -407,8 +404,7 @@ monitor:
 		loadedTimer.Stop()
 	}
 	cancelWorkers()
-	<-startWorkersDone
-	workers.Wait()
+	<-workersDone
 	if latencyDone != nil {
 		<-latencyDone
 	}
