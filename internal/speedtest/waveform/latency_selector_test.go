@@ -193,6 +193,12 @@ func newScriptedProber(script func(latencySource, int, int) probeResult) *script
 
 func (p *scriptedProber) Probe(ctx context.Context, source latencySource, host int) probeResult {
 	p.mu.Lock()
+	if p.counts == nil {
+		p.counts = map[latencySource]map[int]int{}
+	}
+	if p.counts[source] == nil {
+		p.counts[source] = map[int]int{}
+	}
 	p.counts[source][host]++
 	call := p.counts[source][host]
 	p.calls = append(p.calls, probeCall{source: source, host: host})
