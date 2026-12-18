@@ -101,6 +101,20 @@ jobs:
           sarif_file: dist/scan/govulncheck.sarif
           category: govulncheck
 
+      - name: Record failed Go sensors
+        if: always()
+        env:
+          OUT_GOLANGCI: ${{ steps.golangci.outcome }}
+          OUT_VULNS: ${{ steps.vulns.outcome }}
+        run: |
+          mkdir -p dist/scan
+          failed=()
+          [[ "${OUT_GOLANGCI}" == "failure" ]] && failed+=("golangci-lint")
+          [[ "${OUT_VULNS}" == "failure" ]] && failed+=("govulncheck / npm audit")
+          if (( ${#failed[@]} > 0 )); then
+            (IFS=", "; printf '%s\n' "${failed[*]}") > dist/scan/go-failures.txt
+          fi
+
       - name: Upload Go scan artifacts for SonarQube
         if: always()
         uses: actions/upload-artifact@v7
@@ -231,6 +245,30 @@ jobs:
         with:
           sarif_file: dist/scan/osv.sarif
           category: osv-scanner
+
+      - name: Record failed SAST sensors
+        if: always()
+        env:
+          OUT_SHELLCHECK: ${{ steps.shellcheck.outcome }}
+          OUT_ESLINT: ${{ steps.eslint.outcome }}
+          OUT_ACTIONLINT: ${{ steps.actionlint.outcome }}
+          OUT_ZIZMOR: ${{ steps.zizmor.outcome }}
+          OUT_SEMGREP: ${{ steps.semgrep.outcome }}
+          OUT_GITLEAKS: ${{ steps.gitleaks.outcome }}
+          OUT_OSV: ${{ steps.osv.outcome }}
+        run: |
+          mkdir -p dist/scan
+          failed=()
+          [[ "${OUT_SHELLCHECK}" == "failure" ]] && failed+=("shellcheck")
+          [[ "${OUT_ESLINT}" == "failure" ]] && failed+=("eslint")
+          [[ "${OUT_ACTIONLINT}" == "failure" ]] && failed+=("actionlint")
+          [[ "${OUT_ZIZMOR}" == "failure" ]] && failed+=("zizmor")
+          [[ "${OUT_SEMGREP}" == "failure" ]] && failed+=("semgrep")
+          [[ "${OUT_GITLEAKS}" == "failure" ]] && failed+=("gitleaks")
+          [[ "${OUT_OSV}" == "failure" ]] && failed+=("osv-scanner")
+          if (( ${#failed[@]} > 0 )); then
+            (IFS=", "; printf '%s\n' "${failed[*]}") > dist/scan/sast-failures.txt
+          fi
 
       - name: Upload SAST artifacts for SonarQube
         if: always()
@@ -370,37 +408,239 @@ jobs:
     needs: [go-and-assets, sast-and-supply-chain, codeql, browser, sonarcloud]
     if: ${{ failure() }}
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      models: read
     steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: scan-go
+          path: dist/scan
+        continue-on-error: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: scan-sast
+          path: dist/scan
+        continue-on-error: true
+
       - name: Notify Discord CI channel
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
           REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_NUMBER: ${{ github.run_number }}
+          RES_GO: ${{ needs.go-and-assets.result }}
+          RES_SAST: ${{ needs.sast-and-supply-chain.result }}
+          RES_CODEQL: ${{ needs.codeql.result }}
+          RES_BROWSER: ${{ needs.browser.result }}
+          RES_SONAR: ${{ needs.sonarcloud.result }}
         run: |
           set -euo pipefail
           if [[ -z "${DISCORD_BOT_KEY}" ]]; then
             echo "::warning::DISCORD_BOT_KEY is not set; skipping Discord alert."
             exit 0
           fi
-          SHORT_SHA="${SHA:0:7}"
-          RUN_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-          PAYLOAD=$(jq -n \
-            --arg title "⚠️ vyview Scan Failed on ${REF_NAME}" \
-            --arg commit "${SHORT_SHA}" \
-            --arg run "[#${RUN_NUMBER}](${RUN_URL})" \
-            '{
-              embeds: [{
-                title: $title,
-                color: 15548997,
-                fields: [
-                  { name: "Commit", value: $commit, inline: true },
-                  { name: "Run", value: $run, inline: true }
-                ]
+
+          PAYLOAD=$(python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["REPO"]
+          ref_name = os.environ["REF_NAME"]
+          sha = os.environ["SHA"]
+          short_sha = sha[:7]
+          run_id = os.environ["RUN_ID"]
+          run_number = os.environ["RUN_NUMBER"]
+          run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
+          commit_url = f"https://github.com/{repo}/commit/{sha}"
+
+          def read_failures(path_str: str) -> str:
+              p = Path(path_str)
+              return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+
+          sensor_reasons = {
+              "Go, Assets & Vulns": read_failures("dist/scan/go-failures.txt"),
+              "SAST, Shell, JS & Supply Chain": read_failures("dist/scan/sast-failures.txt"),
+          }
+
+          def trunc(text: str, limit: int = 1024) -> str:
+              return text[: limit - 1] + "…" if len(text) > limit else text
+
+          class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None and new_req.host != req.host:
+                      new_req.remove_header("Authorization")
+                      new_req.unredirected_hdrs.pop("Authorization", None)
+                  return new_req
+
+          opener = urllib.request.build_opener(NoAuthRedirectHandler())
+
+          def gh_get(url: str, accept: str = "application/vnd.github+json") -> bytes:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": accept,
+                      "User-Agent": "vyview-ci-notify",
+                  },
+              )
+              with opener.open(req, timeout=20) as resp:
+                  return resp.read()
+
+          def extract_error_excerpt(raw_log: str, limit: int = 3000) -> str:
+              lines = [re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?", "", ln) for ln in raw_log.splitlines()]
+              hit_re = re.compile(r"(##\[error\]|::error::|\bFAIL\b|\bFAILED\b|\berror\b|panic:|exit code [1-9]|SC\d{4}:)", re.I)
+              picked = []
+              seen = set()
+              for idx, ln in enumerate(lines):
+                  if hit_re.search(ln):
+                      for j in range(max(0, idx - 1), min(len(lines), idx + 3)):
+                          if j not in seen and lines[j].strip():
+                              seen.add(j)
+                              picked.append(lines[j])
+              if not picked:
+                  picked = [ln for ln in lines[-40:] if ln.strip()]
+              excerpt = "\n".join(picked[-80:])
+              return excerpt[-limit:]
+
+          def ai_summarize(context_text: str) -> str:
+              if not context_text.strip():
+                  return ""
+              body = json.dumps({
+                  "model": "openai/gpt-4o-mini",
+                  "temperature": 0.2,
+                  "max_tokens": 260,
+                  "messages": [
+                      {
+                          "role": "system",
+                          "content": (
+                              "You summarize CI build/scan failures for a Discord alert. "
+                              "Reply with 2 to 5 concise bullet points explaining the concrete root causes "
+                              "(file, rule, tool, or error message). Plain Discord markdown only, no preamble, max 850 characters."
+                          ),
+                      },
+                      {"role": "user", "content": context_text[:12000]},
+                  ],
+              }).encode("utf-8")
+              req = urllib.request.Request(
+                  "https://models.github.ai/inference/chat/completions",
+                  data=body,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                      "Accept": "application/vnd.github+json",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  return (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+              except Exception:
+                  return ""
+
+          try:
+              jobs = json.loads(
+                  gh_get(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").decode("utf-8")
+              ).get("jobs", [])
+          except Exception:
+              jobs = []
+
+          failed_lines = []
+          passed_names = []
+          log_sections = []
+          for job in jobs:
+              name = job.get("name", "")
+              if name == "Discord CI Alert":
+                  continue
+              conclusion = job.get("conclusion")
+              url = job.get("html_url") or run_url
+              if conclusion == "success":
+                  passed_names.append(name)
+              elif conclusion in ("failure", "timed_out", "cancelled"):
+                  failed_steps = [
+                      s.get("name", "")
+                      for s in job.get("steps", [])
+                      if s.get("conclusion") in ("failure", "timed_out")
+                  ]
+                  reason = sensor_reasons.get(name) or ", ".join(s for s in failed_steps if s) or conclusion
+                  failed_lines.append(f"• [{name}]({url}): {reason}")
+                  job_id = job.get("id")
+                  if job_id and len(log_sections) < 4:
+                      try:
+                          raw_log = gh_get(
+                              f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
+                              accept="*/*",
+                          ).decode("utf-8", errors="replace")
+                          excerpt = extract_error_excerpt(raw_log)
+                          if excerpt:
+                              log_sections.append(f"=== Job: {name} (reason: {reason}) ===\n{excerpt}")
+                      except Exception:
+                          pass
+
+          if not failed_lines:
+              fallback = [
+                  ("Go, Assets & Vulns", os.environ.get("RES_GO", "")),
+                  ("SAST, Shell, JS & Supply Chain", os.environ.get("RES_SAST", "")),
+                  ("CodeQL", os.environ.get("RES_CODEQL", "")),
+                  ("Playwright & Accessibility", os.environ.get("RES_BROWSER", "")),
+                  ("SonarQube Cloud (OIDC)", os.environ.get("RES_SONAR", "")),
+              ]
+              for name, res in fallback:
+                  if res in ("failure", "cancelled"):
+                      reason = sensor_reasons.get(name) or res
+                      failed_lines.append(f"• {name}: {reason}")
+                  elif res == "success":
+                      passed_names.append(name)
+
+          ai_summary = ai_summarize("\n\n".join(log_sections)) if log_sections else ""
+
+          fields = [
+              {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+              {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+              {
+                  "name": "Failed jobs & sensors",
+                  "value": trunc("\n".join(failed_lines) or "See workflow run logs for details."),
+                  "inline": False,
+              },
+          ]
+          if ai_summary:
+              fields.append({
+                  "name": "AI failure summary",
+                  "value": trunc(ai_summary),
+                  "inline": False,
+              })
+          if passed_names:
+              fields.append({
+                  "name": "Passed",
+                  "value": trunc(", ".join(passed_names)),
+                  "inline": False,
+              })
+
+          footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
+          payload = {
+              "embeds": [{
+                  "title": f"⚠️ vyview Scan Failed on {ref_name}",
+                  "color": 15548997,
+                  "fields": fields,
+                  "footer": {"text": footer_time},
               }]
-            }')
+          }
+          print(json.dumps(payload))
+          PY
+          )
+
           curl -fsS -o /dev/null -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
             -H "Content-Type: application/json" \
