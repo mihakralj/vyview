@@ -106,6 +106,9 @@ func (r *requester) download(ctx context.Context, target Target, plan requestPla
 			return observation, errors.New("download body ended with a transport error")
 		}
 	}
+	if ctx.Err() != nil {
+		return observation, ctx.Err()
+	}
 	if observation.bytes > expectedBytes {
 		return observation, errOverlongResponse
 	}
