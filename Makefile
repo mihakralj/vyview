@@ -1,4 +1,4 @@
-.PHONY: check css browser security sbom icons release-binaries
+.PHONY: check lint scan css browser security sbom icons release-binaries
 
 # Build version: the tag on a tagged commit, otherwise the last tag with the
 # commit distance as SemVer build metadata (v0.1.6+3-gabc1234), so a newer
@@ -10,6 +10,12 @@ LDFLAGS := -s -w -X github.com/mihakralj/vyview/internal/release.Version=$(VERSI
 check: css
 	npm run test:icons
 	go test ./...
+
+lint:
+	./scripts/scan.sh --fast
+
+scan:
+	./scripts/scan.sh --full
 
 css: icons
 	npm run check:css

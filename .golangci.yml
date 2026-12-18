@@ -1,0 +1,61 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bidichk
+    - bodyclose
+    - copyloopvar
+    - depguard
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - ineffassign
+    - nilerr
+    - noctx
+    - staticcheck
+    - unused
+
+  settings:
+    govet:
+      enable:
+        - nilness
+        - unusedwrite
+    gosec:
+      excludes:
+        - G104 # Covered by errcheck
+    depguard:
+      rules:
+        os-exec-confinement:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/exec/**"
+          deny:
+            - pkg: "os/exec"
+              desc: "os/exec is confined to internal/exec per docs/architecture/security-and-mcp.md"
+        html-template-only:
+          files:
+            - "**/internal/demo/**"
+            - "!$test"
+          deny:
+            - pkg: "text/template"
+              desc: "use html/template in web handlers for contextual auto-escaping"
+
+  exclusions:
+    generated: lax
+    rules:
+      - path: "_test\\.go$"
+        linters:
+          - bodyclose
+          - errcheck
+          - gosec
+          - noctx
+      - path: "^testdata/"
+        linters:
+          - gosec
+          - errcheck

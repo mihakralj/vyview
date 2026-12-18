@@ -1,0 +1,39 @@
+language: en-US
+
+reviews:
+  profile: assertive
+  high_level_summary: true
+  collapse_walkthrough: true
+  path_filters:
+    - "!dist/**"
+    - "!docs/icon-comparison.html"
+    - "!go.sum"
+    - "!internal/demo/assets/uplot.css"
+    - "!internal/demo/assets/utilities.css"
+    - "!internal/demo/assets/vy-chart.js"
+    - "!internal/demo/templates/icons.html"
+    - "!package-lock.json"
+  path_instructions:
+    - path: "{cmd,internal}/**/*.go"
+      instructions: |
+        vyview is a read-only VyOS router dashboard compiled with CGO_ENABLED=0.
+        Flag any os/exec import outside internal/exec, any non-GET/HEAD HTTP handler outside
+        the documented allowlist (/login, /logout, /api/ai/*, /api/speedtest/run,
+        /api/speedtest/providers, /api/preferences), race conditions, unclosed HTTP bodies,
+        missing context propagation, or secret/credential leakage in logs or responses.
+    - path: "internal/{auth,aidiag}/**/*.go"
+      instructions: |
+        Verify strict CSRF, same-origin checks, crypto/rand usage, session/token lifetime
+        hygiene, and that no credentials or upstream error bodies leak to clients or logs.
+    - path: "internal/demo/{assets,templates}/**"
+      instructions: |
+        Verify strict CSP compatibility (no inline event handlers, no eval, no innerHTML XSS sinks)
+        and contextual auto-escaping via html/template.
+    - path: "scripts/install.sh"
+      instructions: |
+        Runs as root on VyOS routers. Check quoting, set -euo pipefail safety, SHA-256
+        verification, systemd hardening (NoNewPrivileges, ProtectSystem=strict, SyslogIdentifier=vyview),
+        and nftables rule safety.
+    - path: ".github/workflows/*.yml"
+      instructions: |
+        Check least-privilege permissions, expression injection risks, and pinned tool versions.
