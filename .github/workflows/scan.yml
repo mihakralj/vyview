@@ -405,4 +405,4 @@ jobs:
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
             -H "Content-Type: application/json" \
             -d "${PAYLOAD}" \
-            "https://discord.com/api/v10/channels/1519025519327318239/messages"
+            "https://discord.com/api/v10/channels/1583526915036282890/messages"

@@ -3,7 +3,7 @@ name: Discord notification (reusable)
 # Reusable-only workflow, called from release.yml's `notify` job. Posts one
 # embed per run. The channel is chosen by outcome:
 #   published release -> 1581915864914206840 (rich release embed)
-#   anything else     -> 1519025519327318239 (compact CI embed: failed,
+#   anything else     -> 1583526915036282890 (compact CI embed: failed,
 #                        cancelled or unpublished runs)
 # Without the DISCORD_BOT_KEY secret it warns and posts nothing.
 
@@ -62,7 +62,7 @@ jobs:
             CHANNEL_ID="1581915864914206840"
           else
             IS_RELEASE=0
-            CHANNEL_ID="1519025519327318239"
+            CHANNEL_ID="1583526915036282890"
           fi
 
           if [[ "${TAG}" == *-* ]]; then RELEASE_TYPE="Pre-release"; else RELEASE_TYPE="Stable"; fi
