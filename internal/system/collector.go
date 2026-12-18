@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -403,7 +404,7 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 				if strings.HasPrefix(name, "fan") && strings.HasSuffix(name, "_input") {
 					prefix := strings.TrimSuffix(name, "_input")
 					rpm, ok := readInt64(root, path.Join(dir, name))
-					if !ok || rpm < 0 {
+					if !ok || rpm < 0 || rpm > math.MaxInt32 {
 						continue
 					}
 					if rawChip == "emc2305" && fansPublished {

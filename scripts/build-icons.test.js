@@ -24,7 +24,8 @@ test('the shipped icon sources are valid, referenced, and match the generated sp
 })
 
 test('accepts the Carbon drawing subset and plain stroked original art', () => {
-  icons.parse(svg('<path d="M2 2L30 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><g transform="rotate(90 16 16)"><rect x="4" y="4" width="8" height="8" rx="1"/></g>'), 'ok')
+  const parsed = icons.parse(svg('<path d="M2 2L30 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><g transform="rotate(90 16 16)"><rect x="4" y="4" width="8" height="8" rx="1"/></g>'), 'ok')
+  assert.equal(parsed.children.length, 2)
 })
 
 test('rejects unsafe or off-contract SVG content', () => {

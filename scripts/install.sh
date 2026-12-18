@@ -327,7 +327,7 @@ download_release_binary() {
     local meta="$TMPDIR/release.json"
     local curl_cfg="$TMPDIR/curl.cfg"
     (umask 077 && printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$curl_cfg")
-    curl -fsSL \
+    curl --proto '=https' --tlsv1.2 -fsSL \
       -K "$curl_cfg" \
       -H "Accept: application/vnd.github+json" \
       "$api_url" -o "$meta" || die "Failed to fetch release metadata from $api_url"
@@ -342,14 +342,14 @@ download_release_binary() {
     [ -n "$asset_url" ] || die "Release ${VERSION} in ${REPO} has no asset named ${asset}"
 
     log "Downloading ${asset}..."
-    curl -fsSL \
+    curl --proto '=https' --tlsv1.2 -fsSL \
       -K "$curl_cfg" \
       -H "Accept: application/octet-stream" \
       "$asset_url" -o "$out" || die "Failed to download ${asset}"
 
     [ -n "$sums_url" ] || die "Release ${VERSION} in ${REPO} has no SHA256SUMS asset; refusing unverified binary."
     command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify downloaded binaries."
-    curl -fsSL -K "$curl_cfg" -H "Accept: application/octet-stream" "$sums_url" -o "$TMPDIR/SHA256SUMS" ||
+    curl --proto '=https' --tlsv1.2 -fsSL -K "$curl_cfg" -H "Accept: application/octet-stream" "$sums_url" -o "$TMPDIR/SHA256SUMS" ||
       die "Failed to download SHA256SUMS; refusing unverified binary."
     verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
   else
@@ -361,10 +361,10 @@ download_release_binary() {
       base_url="https://github.com/${REPO}/releases/download/${VERSION}"
     fi
     log "Downloading ${base_url}/${asset}..."
-    curl -fsSL "${base_url}/${asset}" -o "$out" || die "Failed to download ${base_url}/${asset} (if repo is private, pass --token or set GITHUB_TOKEN)"
+    curl --proto '=https' --tlsv1.2 -fsSL "${base_url}/${asset}" -o "$out" || die "Failed to download ${base_url}/${asset} (if repo is private, pass --token or set GITHUB_TOKEN)"
 
     command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify downloaded binaries."
-    curl -fsSL "${base_url}/SHA256SUMS" -o "$TMPDIR/SHA256SUMS" ||
+    curl --proto '=https' --tlsv1.2 -fsSL "${base_url}/SHA256SUMS" -o "$TMPDIR/SHA256SUMS" ||
       die "Failed to download SHA256SUMS; refusing unverified binary."
     verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
   fi

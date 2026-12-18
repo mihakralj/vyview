@@ -23,8 +23,10 @@ jobs:
       pages: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Stage the icon comparison and contact sheet
         env:
           KIT: ${{ vars.FONTAWESOME_KIT_CODE }}
@@ -37,10 +39,10 @@ jobs:
             [[ "$KIT" =~ ^[0-9A-Fa-f]{10}$ ]] || { echo "::error::Set FONTAWESOME_KIT_CODE to a public Kit code, not a credential."; exit 1; }
             sed -i -E "s/(name=\"fontawesome-kit\" content=\")[^\"]*/\1$KIT/" site/contact-sheet.html
           fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         id: deployment
       - name: Check hosted Kit styles on the published origin
         env:

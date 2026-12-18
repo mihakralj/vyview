@@ -111,3 +111,17 @@ func TestResolveNormalizesUppercaseScheme(t *testing.T) {
 		t.Fatalf("endpoint scheme not normalized: %q", c.Endpoint)
 	}
 }
+
+func TestOutboundDialBlocksLinkLocalMetadata(t *testing.T) {
+	for _, addr := range []string{"169.254.169.254:80", "[fe80::1]:443", "0.0.0.0:80"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		conn, err := outboundTransport.DialContext(ctx, "tcp", addr)
+		cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("DialContext(%q) = err %v, want blocked error", addr, err)
+		}
+	}
+}

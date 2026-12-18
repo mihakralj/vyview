@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-cryptographic speedtest payload/jitter
 	"net"
 	"net/http"
 	"net/http/httptrace"

@@ -261,6 +261,7 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 	defer cancelPhase(nil)
 	workerCtx, cancelWorkers := context.WithCancel(phaseCtx)
 	defer cancelWorkers()
+	// nosemgrep: trailofbits.go.waitgroup-add-called-inside-goroutine.waitgroup-add-called-inside-goroutine -- Wait() synchronizes on <-startWorkersDone before waiting
 	var workers sync.WaitGroup
 	var activeWorkers atomic.Int64
 	var refusal atomic.Pointer[string] // first rate_limited or http_status that stopped a worker

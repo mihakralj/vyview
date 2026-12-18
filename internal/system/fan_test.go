@@ -40,3 +40,15 @@ func TestFansPreferPublishedSpeed(t *testing.T) {
 		}
 	}
 }
+
+func TestFansRejectOutOfRangeRPM(t *testing.T) {
+	root := fstest.MapFS{
+		"sys/class/hwmon/hwmon4/name":       {Data: []byte("nct6775\n")},
+		"sys/class/hwmon/hwmon4/fan1_input": {Data: []byte("9223372036854775807\n")},
+		"sys/class/hwmon/hwmon4/fan2_input": {Data: []byte("1500\n")},
+	}
+	fans := CollectSlow(root).Fans
+	if len(fans) != 1 || fans[0].RPM != 1500 {
+		t.Fatalf("got fans %+v, want only valid fan2 at 1500 RPM", fans)
+	}
+}

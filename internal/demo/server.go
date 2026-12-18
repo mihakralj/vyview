@@ -131,6 +131,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- body is rendered by html/template
 		_, _ = w.Write(body)
 	}
 	providerError := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -278,6 +279,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	mux.HandleFunc("POST "+SpeedTestProvidersPath, handleSpeedTestSwitch(provider))
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
+		// nosemgrep: go.lang.security.filepath-clean-misuse.filepath-clean-misuse -- in-memory embedded assetETags map lookup only
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
 		if etag, ok := assetETags[rel]; ok {
 			w.Header().Set("ETag", etag)
@@ -414,6 +416,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			hdr.WriteString(strings.NewReplacer(",", "_", "\n", "", "\r", "").Replace(lbl))
 		}
 		hdr.WriteByte('\n')
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- text/csv attachment export
 		_, _ = w.Write([]byte(hdr.String()))
 		for i, ts := range col.Timestamps {
 			var line strings.Builder
@@ -425,6 +428,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 				}
 			}
 			line.WriteByte('\n')
+			// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- text/csv attachment export
 			_, _ = w.Write([]byte(line.String()))
 		}
 	})
@@ -578,6 +582,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			lastFragHash = h
 			hasLastFrag = true
 			flushDeadline()
+			// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter -- text/event-stream SSE frame
 			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", frag); err != nil {
 				return err
 			}
@@ -598,6 +603,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 				return err
 			}
 			flushDeadline()
+			// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter -- text/event-stream SSE frame
 			if _, err := fmt.Fprintf(w, "event: tick\ndata: %s\n\n", payload); err != nil {
 				return err
 			}

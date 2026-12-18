@@ -562,7 +562,7 @@ func fetchConfiguration(ctx context.Context, options discoveryOptions) (configur
 		}
 	}
 	if pool != nil {
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
 	dialer := &net.Dialer{Timeout: options.Timeout}
 	if options.SourceIP != nil {
