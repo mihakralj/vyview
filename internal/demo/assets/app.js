@@ -362,9 +362,9 @@ if (document.querySelector('time[data-countdown]')) {
   setInterval(tickCountdowns, 1000)
 }
 const parseInertHTML = (html) => {
-  const tpl = document.createElement('template')
-  tpl.innerHTML = html
-  return tpl.content
+  const doc = new DOMParser().parseFromString(`<template>${html}</template>`, 'text/html')
+  const tpl = doc.head.firstElementChild || doc.body.firstElementChild
+  return tpl ? tpl.content : document.createDocumentFragment()
 }
 const scheduleAsyncRefresh = (section) => {
   const delay = Number.parseInt(section.querySelector('[data-async-refresh]')?.dataset.asyncRefresh ?? '', 10)
@@ -481,7 +481,7 @@ if (document.querySelector('#log-sources')) {
         const replacement = main.querySelector(`[data-log-nav="${CSS.escape(focus)}"]`) || main.querySelector('.log-priorities [aria-current]')
         replacement?.focus({ preventScroll: true })
       }
-    } catch (error) {
+    } catch {
       if (request.signal.aborted) return
       if (!push) {
         window.location.reload()

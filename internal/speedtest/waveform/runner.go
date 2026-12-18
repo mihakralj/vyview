@@ -369,7 +369,6 @@ monitor:
 			cancelWorkers()
 			break monitor
 		case <-workersDoneChannel:
-			workersDoneChannel = nil
 			switch {
 			case ctx.Err() != nil:
 				stopReason = rootStopReason(ctx.Err())

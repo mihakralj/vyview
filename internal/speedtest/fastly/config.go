@@ -263,7 +263,9 @@ func normalizeAndValidate(cfg *Config, maxBytesExplicit bool) error {
 func plannedBytes(plan []SizePlan) uint64 {
 	var total uint64
 	for _, size := range plan {
-		total += size.Bytes * uint64(size.Iterations)
+		if size.Iterations > 0 {
+			total += size.Bytes * uint64(size.Iterations)
+		}
 	}
 	return total
 }

@@ -122,18 +122,20 @@ func firewallView(cfg *vyosconfig.Node, nft probe.NftSnapshot, hasNft bool) demo
 				if src.Name == dst.Name {
 					continue
 				}
-				pol := demo.ZonePolicy{From: src.Name, To: dst.Name, Action: dst.DefaultAction}
+				pol4 := demo.ZonePolicy{From: src.Name, To: dst.Name, Family: "ipv4", Action: dst.DefaultAction}
+				pol6 := demo.ZonePolicy{From: src.Name, To: dst.Name, Family: "ipv6", Action: dst.DefaultAction}
 				if i := slices.IndexFunc(dst.From, func(fp vyosconfig.ZoneFromPolicy) bool { return fp.FromZone == src.Name }); i >= 0 {
 					fp := dst.From[i]
-					pol.Action = fp.Action
+					pol4.Action = fp.IPv4Action
 					if fp.IPv4Chain != "" {
-						pol.RuleIDs = append(pol.RuleIDs, byChain["ipv4:"+fp.IPv4Chain]...)
+						pol4.RuleIDs = append(pol4.RuleIDs, byChain["ipv4:"+fp.IPv4Chain]...)
 					}
+					pol6.Action = fp.IPv6Action
 					if fp.IPv6Chain != "" {
-						pol.RuleIDs = append(pol.RuleIDs, byChain["ipv6:"+fp.IPv6Chain]...)
+						pol6.RuleIDs = append(pol6.RuleIDs, byChain["ipv6:"+fp.IPv6Chain]...)
 					}
 				}
-				page.ZonePolicies = append(page.ZonePolicies, pol)
+				page.ZonePolicies = append(page.ZonePolicies, pol4, pol6)
 			}
 		}
 	}

@@ -102,7 +102,7 @@ func (r *runner) run(ctx context.Context) *runState {
 		r.stopForOutputError(ctx, "metadata", "meta", "", 0, 0)
 		return r.state
 	}
-	r.events.diagnostic("HowFastly-compatible independent measurement; planned payload: %s (%d bytes).", decimalMB(r.state.result.Counters.PlannedBytes.Combined), r.state.result.Counters.PlannedBytes.Combined)
+	_ = r.events.diagnostic("HowFastly-compatible independent measurement; planned payload: %s (%d bytes).", decimalMB(r.state.result.Counters.PlannedBytes.Combined), r.state.result.Counters.PlannedBytes.Combined)
 	if r.events.Error() != nil {
 		r.stopForOutputError(ctx, "metadata", "meta", "", 0, 0)
 		return r.state
@@ -115,7 +115,7 @@ func (r *runner) run(ctx context.Context) *runState {
 	}
 	r.instrumentation.request()
 	if err != nil {
-		r.events.event("meta.error", "metadata", map[string]any{"error": sanitizedError(err, "metadata", "meta")})
+		_ = r.events.event("meta.error", "metadata", map[string]any{"error": sanitizedError(err, "metadata", "meta")})
 		r.stopForError(ctx, runCtx, err, "metadata", "meta", "", 0, 0)
 		return r.state
 	}
@@ -123,10 +123,10 @@ func (r *runner) run(ctx context.Context) *runState {
 		meta = meta.redacted()
 	}
 	r.state.result.Meta = &meta
-	r.events.event("meta", "metadata", meta)
-	r.events.diagnostic("Serving POP: %s (%s); protocol: %s.", sanitizeTerminal(meta.POP.Code), sanitizeTerminal(meta.POP.Name), sanitizeTerminal(meta.Protocol))
+	_ = r.events.event("meta", "metadata", meta)
+	_ = r.events.diagnostic("Serving POP: %s (%s); protocol: %s.", sanitizeTerminal(meta.POP.Code), sanitizeTerminal(meta.POP.Name), sanitizeTerminal(meta.Protocol))
 	if meta.Cargo != UpstreamRelease {
-		r.events.diagnostic("Warning: metadata cargo version %q differs from pinned release %q.", sanitizeTerminal(meta.Cargo), UpstreamRelease)
+		_ = r.events.diagnostic("Warning: metadata cargo version %q differs from pinned release %q.", sanitizeTerminal(meta.Cargo), UpstreamRelease)
 	}
 	if r.events.Error() != nil {
 		r.stopForOutputError(ctx, "metadata", "meta", "", 0, 0)
@@ -135,7 +135,7 @@ func (r *runner) run(ctx context.Context) *runState {
 
 	latencyValues := make([]float64, 0, r.cfg.LatencySamples)
 	r.instrumentation.setPhase(shared.PhaseLatency)
-	r.events.event("latency.start", "latency", map[string]any{"attempts": r.cfg.LatencySamples})
+	_ = r.events.event("latency.start", "latency", map[string]any{"attempts": r.cfg.LatencySamples})
 	for index := 0; index < r.cfg.LatencySamples; index++ {
 		if r.contextStopped(ctx, runCtx, nil, "latency", "", 0, 0) {
 			break
@@ -153,7 +153,7 @@ func (r *runner) run(ctx context.Context) *runState {
 		}
 		r.state.pingSamples = append(r.state.pingSamples, sample)
 		r.instrumentation.ping(sample, true)
-		r.events.event("latency.sample", "latency", sample)
+		_ = r.events.event("latency.sample", "latency", sample)
 		if r.events.Error() != nil {
 			r.contextStopped(ctx, runCtx, nil, "latency", "", 0, 0)
 			break
@@ -167,7 +167,7 @@ func (r *runner) run(ctx context.Context) *runState {
 		}
 	}
 	r.state.result.Latency = latencySummary(latencyValues)
-	r.events.event("latency.end", "latency", r.state.result.Latency)
+	_ = r.events.event("latency.end", "latency", r.state.result.Latency)
 	if r.contextStopped(ctx, runCtx, nil, "latency", "", 0, 0) {
 		return r.state
 	}
@@ -237,7 +237,7 @@ func (r *runner) runDirection(parent, runCtx context.Context, direction string, 
 	active := time.Duration(0)
 	succeeded := 0
 
-	r.events.event("direction.start", direction, map[string]any{"direction": direction, "plan": plan})
+	_ = r.events.event("direction.start", direction, map[string]any{"direction": direction, "plan": plan})
 	directionCtx, stopLoaded := context.WithCancel(runCtx)
 	refused := make(chan *httpStatusError, 1)
 	loadedChannel := make(chan loadedPingResult, 1)
@@ -254,7 +254,7 @@ func (r *runner) runDirection(parent, runCtx context.Context, direction string, 
 	for _, class := range plan {
 		size := SizeSummary{Bytes: class.Bytes}
 		classRates := []float64{}
-		r.events.event("size.start", direction, map[string]any{"direction": direction, "bytes": class.Bytes, "iterations": class.Iterations})
+		_ = r.events.event("size.start", direction, map[string]any{"direction": direction, "bytes": class.Bytes, "iterations": class.Iterations})
 		for iteration := 0; iteration < class.Iterations; iteration++ {
 			if r.consumeRefusal(refused, "transfer", direction, class.Bytes, active) {
 				size.Skipped = true
@@ -301,8 +301,8 @@ func (r *runner) runDirection(parent, runCtx context.Context, direction string, 
 			}
 			r.instrumentation.transfer(sample)
 			r.state.transfers = append(r.state.transfers, sample)
-			r.events.event("transfer.sample", direction, sample)
-			r.events.progress("%s %d bytes attempt %d: %s", direction, class.Bytes, iteration+1, sample.Status)
+			_ = r.events.event("transfer.sample", direction, sample)
+			_ = r.events.progress("%s %d bytes attempt %d: %s", direction, class.Bytes, iteration+1, sample.Status)
 			if r.events.Error() != nil {
 				stopLoaded()
 				r.contextStopped(parent, runCtx, nil, "transfer", direction, class.Bytes, active)
@@ -337,7 +337,7 @@ func (r *runner) runDirection(parent, runCtx context.Context, direction string, 
 		}
 		size.Median = percentile(classRates, 50)
 		summary.Sizes = append(summary.Sizes, size)
-		r.events.event("size.end", direction, size)
+		_ = r.events.event("size.end", direction, size)
 	}
 
 	stopLoaded()
@@ -355,7 +355,7 @@ func (r *runner) runDirection(parent, runCtx context.Context, direction string, 
 	} else {
 		r.state.result.Upload = summary
 	}
-	r.events.event("direction.end", direction, summary)
+	_ = r.events.event("direction.end", direction, summary)
 	return succeeded
 }
 
@@ -382,7 +382,7 @@ func (r *runner) loadedPingLoopWithRefusal(ctx context.Context, direction string
 		}
 		result.samples = append(result.samples, sample)
 		r.instrumentation.ping(sample, false)
-		r.events.event("loaded_ping.sample", direction, sample)
+		_ = r.events.event("loaded_ping.sample", direction, sample)
 		if r.events.Error() != nil {
 			return result
 		}

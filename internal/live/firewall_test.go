@@ -99,9 +99,13 @@ func TestFirewallViewSubpages(t *testing.T) {
 	if !slices.Equal(groups, []string{"IPv4 forward filter", "IPv4 EXT-LOC", "IPv6 EXT-LOC"}) {
 		t.Errorf("rule groups = %v", groups)
 	}
-	i := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" })
-	if i < 0 || len(page.ZonePolicies[i].RuleIDs) != 3 || page.ZonePolicies[i].Action != "mixed" {
-		t.Errorf("EXT → LOC must resolve to both EXT-LOC chains: %+v", page.ZonePolicies)
+	v4 := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" && p.Family == "ipv4" })
+	v6 := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" && p.Family == "ipv6" })
+	if v4 < 0 || len(page.ZonePolicies[v4].RuleIDs) != 2 || page.ZonePolicies[v4].Action != "mixed" {
+		t.Errorf("EXT → LOC IPv4 must resolve to IPv4 EXT-LOC chain: %+v", page.ZonePolicies)
+	}
+	if v6 < 0 || len(page.ZonePolicies[v6].RuleIDs) != 1 || page.ZonePolicies[v6].Action != "mixed" {
+		t.Errorf("EXT → LOC IPv6 must resolve to IPv6 EXT-LOC chain: %+v", page.ZonePolicies)
 	}
 	var kinds, names []string
 	for _, g := range page.Sections[2].Records {
@@ -152,8 +156,12 @@ func TestFirewallViewMapsNftablesChains(t *testing.T) {
 	if len(rules.Columns) != 4 || !slices.Equal(groups, want) {
 		t.Fatalf("nftables rule groups = %q, want only configured chains %q", groups, want)
 	}
-	i := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" })
-	if i < 0 || !slices.Equal(page.ZonePolicies[i].RuleIDs, []string{"nft-0", "nft-1"}) {
-		t.Errorf("zone policy must reference live chain rules: %+v", page.ZonePolicies)
+	v4 := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" && p.Family == "ipv4" })
+	v6 := slices.IndexFunc(page.ZonePolicies, func(p demo.ZonePolicy) bool { return p.From == "EXT" && p.To == "LOC" && p.Family == "ipv6" })
+	if v4 < 0 || !slices.Equal(page.ZonePolicies[v4].RuleIDs, []string{"nft-0"}) {
+		t.Errorf("zone policy IPv4 must reference live IPv4 chain rules: %+v", page.ZonePolicies)
+	}
+	if v6 < 0 || !slices.Equal(page.ZonePolicies[v6].RuleIDs, []string{"nft-1"}) {
+		t.Errorf("zone policy IPv6 must reference live IPv6 chain rules: %+v", page.ZonePolicies)
 	}
 }

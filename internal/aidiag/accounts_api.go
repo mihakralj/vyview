@@ -79,7 +79,7 @@ func (a *Accounts) models(ctx context.Context, use accountUse) ([]accountModel, 
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var catalog struct {
 			Models []struct {
 				Slug        string `json:"slug"`
@@ -184,7 +184,7 @@ func (a *Accounts) review(ctx context.Context, use accountUse, model string, sna
 		if err != nil {
 			return accountAnswer{}, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var out struct {
 			Candidates []struct {
 				Content struct {
@@ -219,7 +219,7 @@ func (a *Accounts) review(ctx context.Context, use accountUse, model string, sna
 	if err != nil {
 		return accountAnswer{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var text strings.Builder
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)

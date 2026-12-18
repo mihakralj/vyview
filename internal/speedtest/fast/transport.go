@@ -127,11 +127,11 @@ func (t *httpTransport) userAgent() string {
 }
 
 func readCACertificate(path string) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // G304: operator-configured CA bundle path
 	if err != nil {
 		return nil, fmt.Errorf("read CA certificate: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("read CA certificate: %w", err)
@@ -281,7 +281,7 @@ func (t *httpTransport) do(ctx context.Context, request *http.Request) (*watched
 		}
 	}}
 	tracedContext := httptrace.WithClientTrace(watchdogContext, trace)
-	response, err := t.client.Do(request.WithContext(tracedContext))
+	response, err := t.client.Do(request.WithContext(tracedContext)) //nolint:bodyclose // caller closes watchedResponse.Body
 	if err != nil {
 		watchdog.stop()
 		cancelOverall()
@@ -298,16 +298,14 @@ func (t *httpTransport) do(ctx context.Context, request *http.Request) (*watched
 
 func sanitizeError(err error) error {
 	for err != nil {
-		switch value := err.(type) {
-		case *url.Error:
-			err = value.Err
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil && !errors.Is(urlErr.Err, err) {
+			err = urlErr.Err
 			continue
-		case interface{ Unwrap() error }:
-			next := value.Unwrap()
-			if next != nil && next != err {
-				err = next
-				continue
-			}
+		}
+		if unwrapped := errors.Unwrap(err); unwrapped != nil && !errors.Is(unwrapped, err) {
+			err = unwrapped
+			continue
 		}
 		break
 	}
@@ -334,7 +332,7 @@ func sanitizedRequestError(parent context.Context, err error) error {
 }
 
 func readBounded(response *watchedResponse, limit int64) ([]byte, error) {
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	reader := &progressReader{reader: response.Body, progress: response.watchdog.progress}
 	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
@@ -354,7 +352,7 @@ func drainResponse(response *watchedResponse) (int64, error) {
 }
 
 func drainResponseLimit(response *watchedResponse, limit int64) (int64, error) {
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	reader := &progressReader{reader: response.Body, progress: response.watchdog.progress}
 	count, err := io.Copy(io.Discard, io.LimitReader(reader, limit))
 	if err != nil {

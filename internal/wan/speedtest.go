@@ -229,7 +229,7 @@ func connectAny(endpoints []string) func(context.Context) error {
 		for _, endpoint := range endpoints {
 			var conn net.Conn
 			if conn, err = dialer.DialContext(ctx, "tcp", endpoint); err == nil {
-				conn.Close()
+				_ = conn.Close()
 				return nil
 			}
 			if ctx.Err() != nil {
@@ -425,7 +425,7 @@ func (t *SpeedTester) ranAt(name string, at time.Time) {
 	if t.status.Due == nil {
 		t.status.Due = map[string]time.Time{}
 	}
-	t.status.Due[name] = at.Add(gap + rand.N(gap/2+1))
+	t.status.Due[name] = at.Add(gap + rand.N(gap/2+1)) //nolint:gosec // G404: non-cryptographic schedule jitter
 }
 
 // pick returns the index of the provider to run at now: of those past their
@@ -807,7 +807,7 @@ func (t *SpeedTester) runManual(ctx context.Context, name string) {
 		if t.status.Due == nil {
 			t.status.Due = map[string]time.Time{}
 		}
-		t.status.Due[p.Name] = run.At.Add(p.MinInterval + rand.N(p.MinInterval/2+1))
+		t.status.Due[p.Name] = run.At.Add(p.MinInterval + rand.N(p.MinInterval/2+1)) //nolint:gosec // G404: non-cryptographic schedule jitter
 	}
 	t.mu.Unlock()
 	log.Printf("WAN speed tests: on-demand %s run started", p.Name)

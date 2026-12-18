@@ -595,7 +595,7 @@ func (n *nativeConn) uploadStats(ctx context.Context, durationSeconds int, confi
 			if ctx.Err() != nil {
 				return samples, latest, n.fail(ctx, err)
 			}
-			if receivedNonEmpty && err == io.EOF {
+			if receivedNonEmpty && err == io.EOF { //nolint:errorlint // bare io.EOF means clean frame boundary; wrapped EOF means truncated frame
 				_ = n.Close()
 				return samples, latest, nil
 			}

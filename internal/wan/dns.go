@@ -226,7 +226,7 @@ func QueryDNS(ctx context.Context, server netip.AddrPort, qname string, qtype ui
 	if err != nil {
 		return 0, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -275,9 +275,9 @@ func buildQuery(id uint16, qname string, qtype uint16) ([]byte, error) {
 		if label == "" || len(label) > 63 {
 			return nil, fmt.Errorf("invalid query name %q", qname)
 		}
-		msg = append(msg, byte(len(label)))
+		msg = append(msg, byte(len(label))) //nolint:gosec // G115: DNS label length checked <= 63 above
 		msg = append(msg, label...)
 	}
-	msg = append(msg, 0, byte(qtype>>8), byte(qtype), 0, 1)
+	msg = append(msg, 0, byte(qtype>>8), byte(qtype&0xff), 0, 1) //nolint:gosec // G115: explicit low-byte mask
 	return msg, nil
 }

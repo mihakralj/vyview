@@ -5,7 +5,6 @@ const viewBox = map => map.evaluate(svg => svg.getAttribute('viewBox'))
 
 test('top talkers shows the network map between the summary cards and the records', async ({ page }) => {
   await page.goto('/clients')
-  const card = page.locator('[data-netmap]')
   const map = page.getByRole('group', { name: 'Network map' })
   await expect(map).toBeVisible()
 

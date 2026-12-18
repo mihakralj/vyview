@@ -55,7 +55,7 @@ func (s *phaseStats) completeRequest(observation transferObservation, err error)
 	switch {
 	case err == nil:
 		s.completed++
-	case err != errRequestStopped:
+	case !errors.Is(err, errRequestStopped):
 		s.failed++
 	}
 	s.acknowledged += observation.acknowledged
@@ -698,7 +698,7 @@ func (r *runner) transferWorker(ctx context.Context, attemptStart time.Time, dir
 			err = errRequestStopped
 		}
 		stats.completeRequest(observation, err)
-		if err == errRequestStopped {
+		if errors.Is(err, errRequestStopped) {
 			return
 		}
 		if err == nil {

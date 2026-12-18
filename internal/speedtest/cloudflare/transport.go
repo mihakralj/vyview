@@ -108,7 +108,9 @@ type countingReader struct {
 
 func (r *countingReader) Read(p []byte) (int, error) {
 	count, err := r.reader.Read(p)
-	r.consumed.Add(uint64(count))
+	if count > 0 {
+		r.consumed.Add(uint64(count))
+	}
 	return count, err
 }
 
@@ -272,9 +274,9 @@ func newTransport(cfg Config) (*transport, error) {
 		targets: append([]string(nil), cfg.Targets...),
 		ledger:  ledger{max: cfg.MaxTotalBytes},
 		targetIx: map[Direction]int{
-			Latency:  rand.IntN(len(cfg.Targets)),
-			Download: rand.IntN(len(cfg.Targets)),
-			Upload:   rand.IntN(len(cfg.Targets)),
+			Latency:  rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
+			Download: rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
+			Upload:   rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
 		},
 	}, nil
 }
@@ -297,7 +299,7 @@ func readExactBody(body io.Reader, expected uint64) (uint64, error) {
 		return 0, errors.New("requested body is too large for exact streaming validation")
 	}
 	count, err := io.CopyN(io.Discard, body, int64(expected)+1)
-	observed := uint64(count)
+	observed := uint64(max(count, 0))
 	if count > int64(expected) {
 		return observed, &BodyError{Kind: "overlong", Expected: expected, Observed: observed}
 	}
@@ -361,6 +363,11 @@ func (t *transport) doSingleWithError(ctx context.Context, direction Direction, 
 	var body io.Reader
 	var uploadBody *countingReader
 	if direction == Upload && during == "" {
+		if bytes > math.MaxInt64 {
+			sample.DiscardReason = "request_construction"
+			*captured = errors.New("upload size exceeds limit")
+			return sample
+		}
 		method = http.MethodPost
 		uploadBody = &countingReader{reader: io.LimitReader(zeroReader{}, int64(bytes))}
 		body = uploadBody
@@ -374,7 +381,7 @@ func (t *transport) doSingleWithError(ctx context.Context, direction Direction, 
 	req.Header.Set("Accept-Encoding", "identity")
 	if direction == Upload && during == "" {
 		req.Header.Set("Content-Type", "application/octet-stream")
-		req.ContentLength = int64(bytes)
+		req.ContentLength = int64(bytes) //nolint:gosec // G115: bytes <= math.MaxInt64 verified above
 	}
 	if t.cfg.Mode == "provisioned" {
 		req.Header.Set("Authorization", "Bearer "+t.cfg.Token)
@@ -407,10 +414,10 @@ func (t *transport) doSingleWithError(ctx context.Context, direction Direction, 
 				requestCancel()
 			}
 			drained, responseErr := io.CopyN(io.Discard, resp.Body, int64(maxUploadResponseBytes+1))
-			if responseErr == io.EOF {
+			if errors.Is(responseErr, io.EOF) {
 				responseErr = nil
-			} else if responseErr == nil && uint64(drained) > maxUploadResponseBytes {
-				responseErr = &BodyError{Kind: "overlong", Expected: maxUploadResponseBytes, Observed: uint64(drained), Upload: true, Response: true}
+			} else if responseErr == nil && drained > int64(maxUploadResponseBytes) {
+				responseErr = &BodyError{Kind: "overlong", Expected: maxUploadResponseBytes, Observed: uint64(max(drained, 0)), Upload: true, Response: true}
 				requestCancel()
 			}
 			if err == nil {

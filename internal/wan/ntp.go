@@ -71,7 +71,7 @@ func ParseChronySources(raw []byte) []NTPSource {
 }
 
 // ReachCount is the number of the last eight polls that were answered.
-func ReachCount(reach int) int { return bits.OnesCount8(uint8(reach)) }
+func ReachCount(reach int) int { return bits.OnesCount8(uint8(reach & 0xff)) } //nolint:gosec // G115: NTP reach register is 8-bit mask
 
 // DescribeClockOffset formats chrony's system-time offset, which is positive
 // when the system clock is slow of NTP time.

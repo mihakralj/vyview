@@ -67,7 +67,7 @@ rules:
   - id: vyview-go-write-confinement
     languages: [go]
     severity: WARNING
-    message: "vyview is read-only by construction; filesystem writes are confined to internal/settings, internal/storage, and internal/ring."
+    message: "vyview is read-only by construction; filesystem writes are confined to internal/settings, internal/storage, internal/ring, and internal/containers/state.go."
     pattern-either:
       - pattern: os.WriteFile(...)
       - pattern: os.Create(...)
@@ -77,6 +77,7 @@ rules:
         - "internal/settings/**"
         - "internal/storage/**"
         - "internal/ring/**"
+        - "internal/containers/state.go"
         - "**/*_test.go"
     metadata:
       category: security

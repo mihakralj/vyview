@@ -222,19 +222,19 @@ func main() {
 			log.Fatalf("create unix socket dir: %v", err)
 		}
 		_ = os.Remove(*unixSock)
-		ln, err = net.Listen("unix", *unixSock)
+		ln, err = (&net.ListenConfig{}).Listen(context.Background(), "unix", *unixSock)
 		if err != nil {
 			log.Fatalf("listen unix %s: %v", *unixSock, err)
 		}
 		// Restrict the local UNIX socket to owner + reverse-proxy group (never world-writable)
 		// and enforce SO_PEERCRED on Linux so untrusted local processes cannot forge proxy headers.
-		if err := os.Chmod(*unixSock, 0o660); err != nil {
+		if err := os.Chmod(*unixSock, 0o660); err != nil { //nolint:gosec // G302: group-accessible unix socket gated by SO_PEERCRED
 			log.Fatalf("chmod unix %s: %v", *unixSock, err)
 		}
 		ln = wrapUnixPeerCheck(ln)
-		defer os.Remove(*unixSock)
+		defer func() { _ = os.Remove(*unixSock) }()
 	} else {
-		ln, err = net.Listen("tcp", *addr)
+		ln, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", *addr)
 		if err != nil {
 			log.Fatalf("listen tcp %s: %v", *addr, err)
 		}
@@ -334,7 +334,7 @@ func startSpeedTests(ctx context.Context, store *ring.Store, prefs *settings.Sto
 	var off []string
 	for _, name := range names {
 		if on, saved := prefs.SpeedTestProviders()[name]; saved && !on {
-			tester.SetEnabled(name, false)
+			_ = tester.SetEnabled(name, false)
 			off = append(off, name)
 		}
 	}

@@ -201,7 +201,7 @@ func (s *session) discover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -229,7 +229,7 @@ func (s *session) small(ctx context.Context, c *http.Client) (time.Duration, err
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -331,7 +331,7 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 			if res.bps > 0 && probePairBytes*8*probeRate/interval.Seconds() > ptc*res.bps {
 				continue
 			}
-			self := loads[rand.IntN(len(loads))]
+			self := loads[rand.IntN(len(loads))] //nolint:gosec // G404: non-cryptographic load-stream selection
 			select {
 			case probeSlots <- struct{}{}:
 				wg.Go(func() {
@@ -397,11 +397,11 @@ func (s *session) load(ctx context.Context, c *http.Client, up bool, total *atom
 			return err
 		}
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
 		if resp.ProtoMajor != 2 || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return errors.New("load response must use HTTP/2 without content encoding")
 		}
 		if up {
@@ -409,7 +409,7 @@ func (s *session) load(ctx context.Context, c *http.Client, up bool, total *atom
 		} else {
 			_, err = io.Copy(counter{total}, resp.Body)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			return err
 		}
@@ -536,7 +536,7 @@ func stable(v []float64) bool {
 	for _, x := range w {
 		sq += (x - mean) * (x - mean)
 	}
-	return math.Sqrt(sq/mad) < sdt*w[mad-1]
+	return math.Sqrt(sq/mad) < sdt*w[mad-1] //nolint:gosec // G602: len(w) == mad verified above
 }
 
 // trimmedMean drops the highest (1-trimKeep) of v and averages the rest.

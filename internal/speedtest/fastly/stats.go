@@ -79,7 +79,7 @@ func latencySummary(values []float64) *LatencySummary {
 		}
 		total += value
 		if index > 0 {
-			jitterTotal += math.Abs(value - values[index-1])
+			jitterTotal += math.Abs(value - values[index-1]) //nolint:gosec // G602: guarded by index > 0
 		}
 	}
 	median := percentile(values, 50)

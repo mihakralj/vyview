@@ -56,7 +56,7 @@ func archivedImages(root, cmdline string) []Image {
 // runningImage reads the booted image from the kernel command line
 // (vyos-union=/boot/<image>), falling back to BOOT_IMAGE=/boot/<image>/vmlinuz.
 func runningImage(cmdline string) string {
-	raw, err := os.ReadFile(cmdline)
+	raw, err := os.ReadFile(cmdline) //nolint:gosec // G304: reads /proc/cmdline (or test fixture path)
 	if err != nil {
 		return ""
 	}

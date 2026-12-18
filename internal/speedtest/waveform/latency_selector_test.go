@@ -222,9 +222,7 @@ func (p *scriptedProber) Probe(ctx context.Context, source latencySource, host i
 	}
 	result := p.script(source, host, call)
 	result.RequestStart = time.Now().UTC()
-	if result.Err == nil && !result.Valid && result.CacheStatus == "" {
-		// Cache-only fake results need not be comparison samples.
-	}
+	// Cache-only fake results need not be comparison samples.
 	return result
 }
 

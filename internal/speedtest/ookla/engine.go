@@ -88,7 +88,7 @@ func (r *runner) diagnostic(format string, args ...any) {
 	if r.options.verbose > 0 {
 		// Diagnostics and human progress share stderr and must not interleave.
 		r.emitMu.Lock()
-		fmt.Fprintln(r.stderr, message)
+		_, _ = fmt.Fprintln(r.stderr, message)
 		r.emitMu.Unlock()
 	}
 }
@@ -244,7 +244,7 @@ func (r *runner) measureIdle(ctx context.Context) (pingResult, error) {
 	if err != nil {
 		return pingResult{}, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.handshake(ctx, ""); err != nil {
 		return pingResult{}, err
 	}
@@ -753,7 +753,7 @@ func (r *runner) loadedTCPWorker(ctx context.Context, settings stageSettings, st
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.handshake(ctx, ""); err != nil {
 		return err
 	}

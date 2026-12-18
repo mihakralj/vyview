@@ -129,7 +129,7 @@ func drainResponse(ctx context.Context, cancel context.CancelFunc, response *htt
 	if response == nil || response.Body == nil {
 		return 0, fmt.Errorf("missing response body")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 
 	watchdog := startStallWatchdog(ctx, cancel, timeout)
 	defer watchdog.Stop()

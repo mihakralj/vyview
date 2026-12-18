@@ -49,11 +49,11 @@ func (s *Server) ListenAndServe(ctx context.Context, sockPath string) error {
 	}
 	_ = os.Remove(sockPath)
 
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(sockPath, 0o660); err != nil {
+	if err := os.Chmod(sockPath, 0o660); err != nil { //nolint:gosec // G302: group-accessible unix socket gated by SO_PEERCRED
 		_ = ln.Close()
 		return err
 	}
@@ -70,7 +70,7 @@ func (s *Server) ListenAndServe(ctx context.Context, sockPath string) error {
 	}
 	go func() {
 		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
@@ -112,12 +112,12 @@ func (s *Server) Handler() http.Handler {
 				limit = n
 			}
 		}
-		f, err := os.Open(ctPath)
+		f, err := os.Open(ctPath) //nolint:gosec // G304: /proc/net/nf_conntrack path configured on probe
 		if err != nil {
 			http.Error(w, "conntrack unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		writeJSON(w, ParseConntrack(f, limit))
 	})
 	mux.HandleFunc("GET /v1/qdisc", func(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +240,7 @@ func userInAllowedGroups(username string, allowed []string) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		parts := strings.Split(sc.Text(), ":")
@@ -290,9 +290,9 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
@@ -345,7 +345,7 @@ func (c *Client) Containers(ctx context.Context) (containers.Snapshot, error) {
 
 // VerifyAuth delegates OS password + operator-group verification to vyview-probe.
 func (c *Client) VerifyAuth(ctx context.Context, username, password string) error {
-	body, err := json.Marshal(struct {
+	body, err := json.Marshal(struct { //nolint:gosec // G117: local unix-socket auth request to vyview-probe
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}{Username: username, Password: password})
@@ -359,9 +359,9 @@ func (c *Client) VerifyAuth(ctx context.Context, username, password string) erro
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return errors.New("invalid credentials")

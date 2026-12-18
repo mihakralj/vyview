@@ -103,11 +103,11 @@ func cachedVyOSMeta(cfgPath string) map[string]VyOSMeta {
 	if cfgCacheMeta != nil && info.ModTime().Equal(cfgCacheMtime) && info.Size() == cfgCacheSize {
 		return cfgCacheMeta
 	}
-	f, err := os.Open(cfgPath)
+	f, err := os.Open(cfgPath) //nolint:gosec // G304: VyOS config.boot path from trusted probe config
 	if err != nil {
 		return cfgCacheMeta
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, 16<<20))
 	if err != nil {
 		return cfgCacheMeta

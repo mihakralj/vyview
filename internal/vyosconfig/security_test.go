@@ -163,6 +163,9 @@ func TestAnalyzeSecurityFlagsIPv6DefaultAcceptBehindIPv4DefaultDrop(t *testing.T
 					if fp.Action == "drop" {
 						t.Fatalf("zone policy masked IPv6 default-action accept behind IPv4 drop: %+v", fp)
 					}
+					if fp.IPv4Action != "drop" || fp.IPv6Action != "accept" {
+						t.Fatalf("per-family actions = ipv4:%q ipv6:%q, want drop / accept", fp.IPv4Action, fp.IPv6Action)
+					}
 				}
 			}
 		}

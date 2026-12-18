@@ -205,7 +205,7 @@ class VyChart extends HTMLElement {
     const jitterIndex = isSpeedLatency ? this._labels.indexOf('Jitter average') : -1
     this._jitterIndex = jitterIndex
 
-    this.innerHTML = ''
+    this.replaceChildren()
     const header = document.createElement('div')
     header.className = 'vy-chart-bar'
     const legend = document.createElement('div')
@@ -481,7 +481,6 @@ class VyChart extends HTMLElement {
 
   // _markerSwatch draws the provider's dot on a tiny canvas.
   _markerSwatch(i) {
-    const m = this._smeta[i]
     const c = document.createElement('canvas')
     const dpr = window.devicePixelRatio || 1
     c.className = 'vy-ro-dot vy-ro-mark'

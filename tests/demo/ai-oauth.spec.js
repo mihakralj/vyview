@@ -67,7 +67,7 @@ async function fakeOpenAI() {
   return { issuer, seen, close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections() }) }
 }
 
-test('a signed-in operator connects ChatGPT by pasting the loopback address, reviews, and disconnects', async ({}, testInfo) => {
+test('a signed-in operator connects ChatGPT by pasting the loopback address, reviews, and disconnects', async () => {
   const openai = await fakeOpenAI()
   const username = 'oauth-operator'
   const password = crypto.randomUUID()

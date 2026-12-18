@@ -76,7 +76,7 @@ func loadedLatency(samples []Sample, direction Direction) []float64 {
 			continue
 		}
 		if sample.Loaded {
-			key := [2]uint64{sample.BucketBytes, uint64(sample.BucketParallel)}
+			key := [2]uint64{sample.BucketBytes, uint64(max(sample.BucketParallel, 0))}
 			bucket := buckets[key]
 			if bucket == nil {
 				bucket = &loadedBucket{bytes: sample.BucketBytes, parallel: sample.BucketParallel, minimum: math.Inf(1)}
@@ -90,7 +90,7 @@ func loadedLatency(samples []Sample, direction Direction) []float64 {
 		if sample.DiscardReason != "" || sample.DurationMS == nil || math.IsNaN(*sample.DurationMS) || math.IsInf(*sample.DurationMS, 0) {
 			continue
 		}
-		key := [2]uint64{sample.Bytes, uint64(sample.Parallel)}
+		key := [2]uint64{sample.Bytes, uint64(max(sample.Parallel, 0))}
 		bucket := buckets[key]
 		if bucket == nil {
 			bucket = &loadedBucket{bytes: sample.Bytes, parallel: sample.Parallel, minimum: math.Inf(1)}

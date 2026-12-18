@@ -191,8 +191,8 @@ func WANVitalsPlaceholder(known ...KPI) *WANVitals {
 }
 
 type ZonePolicy struct {
-	From, To, Action string
-	RuleIDs          []string
+	From, To, Family, Action string
+	RuleIDs                  []string
 }
 
 type EvidencePanel struct {
@@ -535,12 +535,27 @@ type LogCard struct {
 }
 
 type VisualMark struct{ Name, Value, Href string }
+type ZoneSegment struct {
+	Family, FamilyLabel, Label, Value, Action, Href string
+}
 type ZoneCell struct {
-	Label, Value, Action, Href string
+	Label    string
+	Segments []ZoneSegment
 }
 type ZoneRow struct {
 	Name  string
 	Cells []ZoneCell
+}
+
+func zoneFamilyLabel(family string) string {
+	switch family {
+	case "ipv4":
+		return "IPv4"
+	case "ipv6":
+		return "IPv6"
+	default:
+		return ""
+	}
 }
 
 func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) string {
@@ -555,7 +570,7 @@ func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) str
 	if rangeID != "" && rangeID != defaultRange {
 		q.Set("range", rangeID)
 	}
-	for i := 0; i < len(pairs); i += 2 {
+	for i := 0; i+1 < len(pairs); i += 2 {
 		if pairs[i+1] != "" {
 			q.Set(pairs[i], pairs[i+1])
 		}
@@ -634,10 +649,15 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	if page.Path == "/firewall" && v.TabID == "rules" && query.Get("zone") != "" {
 		v.ZoneFilter = query.Get("zone")
 		for _, policy := range page.ZonePolicies {
-			if v.ZoneFilter == policy.From+"--"+policy.To {
+			baseID := policy.From + "--" + policy.To
+			if policy.Family != "" && v.ZoneFilter == baseID+"--"+policy.Family {
 				filteredRules = policy.RuleIDs
-				v.ZoneFilterLabel = policy.From + " → " + policy.To
+				v.ZoneFilterLabel = policy.From + " → " + policy.To + " · " + zoneFamilyLabel(policy.Family)
 				break
+			}
+			if v.ZoneFilter == baseID {
+				filteredRules = append(filteredRules, policy.RuleIDs...)
+				v.ZoneFilterLabel = policy.From + " → " + policy.To
 			}
 		}
 		if v.ZoneFilterLabel == "" {
@@ -952,20 +972,54 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			hasSource := false
 			row := ZoneRow{Name: source}
 			for _, target := range page.ZoneNames {
-				cell := ZoneCell{Label: source + " → " + target, Value: "—"}
-				for _, policy := range page.ZonePolicies {
-					if policy.From == source && policy.To == target {
-						hasSource = true
-						cell.Action = policy.Action
-						cell.Value = policy.Action
-						if len(policy.RuleIDs) > 1 {
-							cell.Value += fmt.Sprintf(" +%d", len(policy.RuleIDs)-1)
-						}
-						id := source + "--" + target
-						cell.Label += " · " + cell.Value
-						cell.Href = link(page.Path, "tab", "rules", "zone", id) + "#firewall-rules"
-						break
+				cell := ZoneCell{Label: source + " → " + target}
+				var v4, v6, legacy *ZonePolicy
+				for i := range page.ZonePolicies {
+					p := &page.ZonePolicies[i]
+					if p.From != source || p.To != target {
+						continue
 					}
+					switch p.Family {
+					case "ipv4":
+						v4 = p
+					case "ipv6":
+						v6 = p
+					default:
+						legacy = p
+					}
+				}
+				makeSeg := func(p *ZonePolicy) ZoneSegment {
+					val := p.Action
+					if len(p.RuleIDs) > 1 {
+						val += fmt.Sprintf(" +%d", len(p.RuleIDs)-1)
+					}
+					id := source + "--" + target
+					label := source + " → " + target + " · " + val
+					famLabel := zoneFamilyLabel(p.Family)
+					if p.Family != "" {
+						id += "--" + p.Family
+						label = source + " → " + target + " · " + famLabel + " " + val
+					}
+					return ZoneSegment{
+						Family:      p.Family,
+						FamilyLabel: famLabel,
+						Label:       label,
+						Value:       val,
+						Action:      p.Action,
+						Href:        link(page.Path, "tab", "rules", "zone", id) + "#firewall-rules",
+					}
+				}
+				if v4 != nil || v6 != nil {
+					hasSource = true
+					if v4 != nil {
+						cell.Segments = append(cell.Segments, makeSeg(v4))
+					}
+					if v6 != nil {
+						cell.Segments = append(cell.Segments, makeSeg(v6))
+					}
+				} else if legacy != nil {
+					hasSource = true
+					cell.Segments = append(cell.Segments, makeSeg(legacy))
 				}
 				row.Cells = append(row.Cells, cell)
 			}

@@ -110,7 +110,7 @@ func fetchPublicIP(ctx context.Context, client *http.Client, endpoint string, ti
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return netip.Addr{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

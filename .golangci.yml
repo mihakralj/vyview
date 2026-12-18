@@ -28,6 +28,11 @@ linters:
     gosec:
       excludes:
         - G104 # Covered by errcheck
+    staticcheck:
+      checks:
+        - all
+        - "-QF*"  # Optional stylistic quickfixes
+        - "-ST1*" # Package/error phrasing style rules (user-facing error sentences)
     depguard:
       rules:
         os-exec-confinement:
@@ -59,3 +64,15 @@ linters:
         linters:
           - gosec
           - errcheck
+      - path: "^internal/exec/runner\\.go$"
+        text: "G(101|204):"
+        linters:
+          - gosec
+      - path: "^internal/storage/ringfile\\.go$"
+        text: "G(115|302):"
+        linters:
+          - gosec
+      - path: "^internal/smooth/jma\\.go$"
+        text: "G115:"
+        linters:
+          - gosec

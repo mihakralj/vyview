@@ -40,7 +40,7 @@ func fetchMetadata(ctx context.Context, cfg Config, client *http.Client) (*Metad
 	if err != nil {
 		return nil, fmt.Errorf("web-only metadata request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		return nil, fmt.Errorf("web-only metadata returned HTTP %d", resp.StatusCode)

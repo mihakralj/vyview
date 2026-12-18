@@ -1258,7 +1258,7 @@ func preallocateFile(f *os.File, size int64) error {
 	}
 	// Write a zero byte at the end to ensure metadata size is committed.
 	_, err := f.WriteAt([]byte{0}, size-1)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err

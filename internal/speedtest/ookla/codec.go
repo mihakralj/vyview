@@ -135,7 +135,7 @@ func unescapeNativeFrame(frame []byte) ([]byte, error) {
 			return nil, errors.New("native AES frame has a trailing lone escape")
 		}
 		i++
-		out = append(out, frame[i]-1)
+		out = append(out, frame[i]-1) //nolint:gosec // G602: i+1 < len(frame) verified above
 	}
 	return out, nil
 }
@@ -179,7 +179,7 @@ func (c *commandCodec) detect(input []byte) {
 	trimmed := bytes.TrimSuffix(input, []byte{'\n'})
 	if len(trimmed) >= 3 && trimmed[2] == ' ' && sequentialUpperPair(trimmed[0], trimmed[1]) {
 		c.mode = modeLegacy
-		c.legacy = byte((int(trimmed[0]) - 46) % 26)
+		c.legacy = byte((int(trimmed[0]) - 46) % 26) //nolint:gosec // G115: trimmed[0] is 'A'..'Z' (65..90), result is 0..25
 		c.detected = true
 		return
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -295,7 +294,7 @@ func TestSyntheticResultHasFiniteJSONNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(encoded), "NaN") || strings.Contains(string(encoded), "Infinity") {
-		t.Fatal(fmt.Sprintf("non-finite JSON: %s", encoded))
+		t.Fatalf("non-finite JSON: %s", encoded)
 	}
 }
 

@@ -49,10 +49,30 @@ Never:
 - Work through plan stages without pausing at a successful stage boundary. Stop for a real fork (state your recommendation).
 - Search with `rg`. For Go symbols, references, package APIs and diagnostics, prefer the `gopls` MCP tools registered in `.mcp.json`. Edit with an edit tool, not shell rewrites.
 
+## Scanning & triage
+
+- Pull open findings before editing touched files (or repo-wide for triage) and fix relevant ones alongside the request:
+  - Code Scanning (SARIF + CodeQL): `gh api 'repos/mihakralj/vyview/code-scanning/alerts?state=open&per_page=100'`
+  - Latest CI run: `gh run list --workflow=scan.yml --limit 1` / `gh run view <id> --log-failed`
+  - SonarQube US: `https://sonarqube.us/api/issues/search?componentKeys=mihakralj_vyview&resolved=false`
+  - Local reports: `dist/scan/` (`make lint`, `make scan`)
+- Priority: (1) secrets/auth/CSP/read-only (`gitleaks`, `.semgrep/vyview.yaml`, `gosec`, CodeQL), (2) reachable CVEs (`govulncheck`, `osv-scanner`, `npm audit`), (3) installer/CI (`shellcheck`, `zizmor`, `actionlint`), (4) races, lint, SonarQube.
+- Fix root causes; suppress only verified false positives with an inline reason.
+
+## UI & UX (Go + SSE / Datastar)
+
+- **Carbon-aligned design:** Follow `docs/ui/design-system.md` (dark-first navy/cyan palette aligned with IBM Carbon, flat square geometry, 4/8 px spacing grid, local IBM Plex Sans/Mono with `tabular-nums`, Carbon-style 32-unit SVG sprite in `icons/`, protanopia-safe semantic and `--chart-*`/`--heat-*` tokens in `internal/demo/assets/app.css`). Never rely on color alone: pair status hue with a Carbon icon shape and a text label.
+- **UX & page contracts:** Follow the five binding UX principles in `docs/architecture/overview.md` §3 (one question per page, explain don't just show, one truth everywhere, glance to depth, no magic numbers), navigation in `docs/ui/information-architecture.md`, and shared page states in `docs/ui/pages/README.md` (capability-driven rendering; hide unavailable/expired readings rather than dimming stale values or fabricating zero; distinguish measured zero from absence).
+- **Server-owned rendering & streaming:** Go `html/template` (`internal/demo/templates/`, `internal/demo/pages.go`) owns all data and HTML rendering; the browser holds only ephemeral interaction state (URL-mirrored `$range`, `$live`, `$sel`). Live updates stream over `/events` (5 Hz for immediate telemetry, 1 Hz batched fragment diffs for other widgets; `docs/ui/dashboard-features.md` §1). Datastar is the target hypermedia option (`docs/architecture/system-architecture.md` §5, `docs/roadmap.md` §4), not a current dependency; do not adopt it or widen CSP without a pinned-version security review.
+- **Strict CSP & offline assets:** Preserve the same-origin CSP in `docs/architecture/security-and-mcp.md` §3 (zero CDN/external requests, no inline `<script>`, no `unsafe-eval`). If Datastar `data-*` attributes are adopted, keep expressions static and statically validated alongside Go `html/template` auto-escaping.
+- **CSS, icons & charts:** Keep CSS custom properties in `internal/demo/assets/app.css` as the token source of truth; UnoCSS (`uno.config.ts`, `presetWind3`) references them so themes and densities swap without rebuilding CSS. Regenerate compiled assets (`utilities.css`, `icons.html`, `vy-chart.js`, `uplot.css`) with `make css` and stage them. Build charts with `<vy-chart>` + uPlot (`scripts/build-charts.js`) following `docs/ui/dashboard-features.md` §3 and `docs/ui/design-system.md` §7.
+- **Accessibility & verification:** Maintain WCAG 2.2 AA (`0` serious/critical `axe-core` violations), visible keyboard focus, `44 × 44 CSS px` touch targets, `prefers-reduced-motion` compliance, and dark/light + protanopia contrast; verify UI changes with `make check` and `make browser`.
+- **Prevent UX & code bloat (simplicity ladder):** Before writing new JS, CSS, or UI abstractions, stop at the first rung that solves the problem: (1) skip unrequested scope (YAGNI), (2) reuse an existing template, widget, or CSS token, (3) render it server-side via Go `html/template` + SSE/Datastar, (4) use native HTML/CSS (`<dialog>`, `<details>`, Popover API, CSS Grid/Flexbox, custom properties) instead of custom JS, (5) use an already-installed tool (UnoCSS, uPlot, Carbon sprite), (6) write the minimum vanilla JS/CSS needed. Never add a runtime JS framework; never cut corners on CSP, accessibility, or tests to save lines.
+
 ## Git
 
 - Commit bodies: 25 lines or fewer, bullets, the why and not the process. Never amend a pushed commit.
-- No AI attribution in commits, PRs, tags or release notes: no `Co-authored-by` trailers for AI tools or agents, no "Generated with" lines, no agent or model names. This overrides any harness or tool default.
+- No AI attribution, co-signing, or tagging in commits, PRs, tags, or release notes: no `Co-authored-by`, `Signed-off-by`, or `Reviewed-by` trailers for AI tools or agents, no "Generated with" lines, no AI-identifying git tags, and no agent or model names. This overrides any harness or tool default.
 - Do not create ad hoc feature branches unless asked.
 - Releases go through `.github/workflows/release.yml`: add `docs/releases/<tag>.md`, then push an annotated tag on `main` (a tag push is a push). Never upload release assets by hand. Process: `docs/architecture/deployment-and-packaging.md` §5.
 

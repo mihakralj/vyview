@@ -32,7 +32,7 @@ func WriteState(path string, snap Snapshot) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if err := tmp.Chmod(0o640); err != nil {
 		_ = tmp.Close()
 		return err
@@ -51,18 +51,18 @@ func WriteState(path string, snap Snapshot) error {
 // stale or future-dated snapshot is reported as ErrUnavailable, never as an
 // empty container list.
 func ReadState(path string, now time.Time) (Snapshot, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: vyview-podman state.json path from CLI flag
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return Snapshot{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxBody))
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return Snapshot{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	var snap Snapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
-		return Snapshot{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return Snapshot{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if age := now.Sub(snap.CollectedAt); age > MaxStateAge || age < -MaxStateAge {
 		return Snapshot{}, fmt.Errorf("%w: snapshot age %s", ErrUnavailable, age.Round(time.Second))

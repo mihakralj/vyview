@@ -17,11 +17,15 @@ type FirewallZone struct {
 
 // ZoneFromPolicy maps traffic entering a zone from another zone to named firewall chains.
 type ZoneFromPolicy struct {
-	FromZone   string
-	IPv4Chain  string
-	IPv6Chain  string
-	Action     string // "accept", "drop", "reject", "mixed"
-	RuleCount  int
+	FromZone      string
+	IPv4Chain     string
+	IPv6Chain     string
+	Action        string // "accept", "drop", "reject", "mixed"
+	RuleCount     int
+	IPv4Action    string // "accept", "drop", "reject", "mixed"
+	IPv4RuleCount int
+	IPv6Action    string // "accept", "drop", "reject", "mixed"
+	IPv6RuleCount int
 }
 
 // BaseChainPolicy summarizes a non-zone VyOS ipv4/ipv6 base hook (input, forward, output).
@@ -79,12 +83,7 @@ func ExtractZones(root *Node) ([]FirewallZone, []BaseChainPolicy) {
 			if strings.HasPrefix(ch.Name, "name ") {
 				cname := strings.TrimPrefix(ch.Name, "name ")
 				ci := inspectChainNode(ch)
-				namedChains[famNode.Name+":"+cname] = chainInfo{
-					defaultAction: ci.defaultAction,
-					ruleCount:     ci.ruleCount,
-					acceptCount:   ci.acceptCount,
-					dropCount:     ci.dropCount,
-				}
+				namedChains[famNode.Name+":"+cname] = chainInfo(ci)
 				continue
 			}
 			if ch.Name == "input" || ch.Name == "forward" || ch.Name == "output" {
@@ -145,14 +144,18 @@ func ExtractZones(root *Node) ([]FirewallZone, []BaseChainPolicy) {
 				// Resolve rule count and effective action from referenced chain(s).
 				var ci chainInfo
 				var hasChain bool
+				var c4, c6 chainInfo
+				var ok4, ok6 bool
 				if fp.IPv4Chain != "" {
 					if c, ok := namedChains["ipv4:"+fp.IPv4Chain]; ok {
+						c4, ok4 = c, true
 						ci = c
 						hasChain = true
 					}
 				}
 				if fp.IPv6Chain != "" {
 					if c, ok := namedChains["ipv6:"+fp.IPv6Chain]; ok {
+						c6, ok6 = c, true
 						ci.ruleCount += c.ruleCount
 						ci.acceptCount += c.acceptCount
 						ci.dropCount += c.dropCount
@@ -165,19 +168,26 @@ func ExtractZones(root *Node) ([]FirewallZone, []BaseChainPolicy) {
 						}
 					}
 				}
-				if hasChain {
-					fp.RuleCount = ci.ruleCount
-					if ci.defaultAction != "" {
-						fp.Action = ci.defaultAction
+				resolveAction := func(c chainInfo, ok bool) (string, int) {
+					if !ok {
+						return z.DefaultAction, 0
 					}
-					if ci.ruleCount > 0 {
-						if ci.acceptCount > 0 && (ci.dropCount > 0 || fp.Action == "drop" || fp.Action == "reject") {
-							fp.Action = "mixed"
-						} else if ci.dropCount > 0 && fp.Action == "accept" {
-							fp.Action = "mixed"
+					act := z.DefaultAction
+					if c.defaultAction != "" {
+						act = c.defaultAction
+					}
+					if c.ruleCount > 0 {
+						if c.acceptCount > 0 && (c.dropCount > 0 || act == "drop" || act == "reject") {
+							act = "mixed"
+						} else if c.dropCount > 0 && act == "accept" {
+							act = "mixed"
 						}
 					}
+					return act, c.ruleCount
 				}
+				fp.IPv4Action, fp.IPv4RuleCount = resolveAction(c4, ok4)
+				fp.IPv6Action, fp.IPv6RuleCount = resolveAction(c6, ok6)
+				fp.Action, fp.RuleCount = resolveAction(ci, hasChain)
 				z.From = append(z.From, fp)
 			}
 		}

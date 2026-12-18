@@ -4,8 +4,10 @@
 
 const browserGlobals = {
   AbortController: 'readonly',
+  AbortSignal: 'readonly',
   Blob: 'readonly',
   CSS: 'readonly',
+  CanvasGradient: 'readonly',
   CustomEvent: 'readonly',
   DOMParser: 'readonly',
   Element: 'readonly',
@@ -14,9 +16,11 @@ const browserGlobals = {
   FormData: 'readonly',
   HTMLElement: 'readonly',
   Headers: 'readonly',
+  InputEvent: 'readonly',
   IntersectionObserver: 'readonly',
   MutationObserver: 'readonly',
   Node: 'readonly',
+  Option: 'readonly',
   ResizeObserver: 'readonly',
   URL: 'readonly',
   URLSearchParams: 'readonly',
@@ -30,11 +34,13 @@ const browserGlobals = {
   fetch: 'readonly',
   getComputedStyle: 'readonly',
   history: 'readonly',
+  innerWidth: 'readonly',
   localStorage: 'readonly',
   location: 'readonly',
   matchMedia: 'readonly',
   navigator: 'readonly',
   performance: 'readonly',
+  queueMicrotask: 'readonly',
   requestAnimationFrame: 'readonly',
   sessionStorage: 'readonly',
   setInterval: 'readonly',
@@ -43,6 +49,7 @@ const browserGlobals = {
 }
 
 const nodeGlobals = {
+  AbortSignal: 'readonly',
   Buffer: 'readonly',
   URL: 'readonly',
   URLSearchParams: 'readonly',
