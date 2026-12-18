@@ -232,7 +232,7 @@
     button.addEventListener('click', () => {
       const name = accountNames[button.dataset.aiOauth]
       notice = ''
-      run(`Preparing ${name} sign-in\u2026`, async (signal) => {
+      void run(`Preparing ${name} sign-in\u2026`, async (signal) => {
         const data = await api('oauth/start', { provider: button.dataset.aiOauth }, signal)
         let link = null
         try { link = new URL(data.authorize_url) } catch {}
@@ -275,7 +275,7 @@
     event.preventDefault()
     if (!attempt || el('oauth-finish').disabled) return
     const pending = attempt
-    run(`Finishing ${pending.name} sign-in\u2026`, async (signal) => {
+    void run(`Finishing ${pending.name} sign-in\u2026`, async (signal) => {
       let data
       try {
         data = await api('oauth/finish', { attempt: pending.id, callback: el('oauth-url').value.trim() }, signal)
@@ -310,7 +310,7 @@
       return
     }
     const name = active.name
-    run(`Disconnecting ${name}\u2026`, async (signal) => {
+    void run(`Disconnecting ${name}\u2026`, async (signal) => {
       const data = await api('disconnect', {}, signal)
       active = null
       applyAccounts(data.status || {})
@@ -344,7 +344,7 @@
   el('connection').addEventListener('submit', (event) => {
     event.preventDefault()
     let verified = false
-    run('Checking endpoint and discovering models...', async (signal) => {
+    void run('Checking endpoint and discovering models...', async (signal) => {
       el('connection-status').textContent = 'Checking endpoint\u2026'
       const data = await api('models', {
         provider: el('provider').value, endpoint: el('endpoint').value.trim(), key: el('key').value.trim(),
@@ -366,7 +366,7 @@
   el('preview').addEventListener('change', () => {
     snapshot = null
     el('context-panel').hidden = !el('preview').checked
-    if (el('preview').checked) run('Preparing context preview...', loadContext)
+    if (el('preview').checked) void run('Preparing context preview...', loadContext)
     else updateControls()
   })
   el('refresh-context').addEventListener('click', () => run('Refreshing context...', loadContext))
@@ -377,7 +377,7 @@
     const current = active
     const model = el('model').value
     const label = el('model').selectedOptions[0]?.textContent || model
-    run('Review in progress. This may take up to two minutes...', async (signal) => {
+    void run('Review in progress. This may take up to two minutes...', async (signal) => {
       if (!el('preview').checked) await loadContext(signal)
       const connection = current.method === 'account'
         ? { account: true }
@@ -410,7 +410,7 @@
   })
 
   function start() {
-    run('Checking connection\u2026', async (signal) => {
+    void run('Checking connection\u2026', async (signal) => {
       await refreshAccounts(signal)
       if (!active && account) {
         active = account

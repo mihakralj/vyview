@@ -10,9 +10,9 @@ const direction = (label) => /\b(tx|transmit|upload|ul)\b/i.test(label) ? 'tx'
 
 const hexToRgba = (color, alpha) => {
   if (color.startsWith('#') && color.length === 7) {
-    const r = parseInt(color.slice(1, 3), 16)
-    const g = parseInt(color.slice(3, 5), 16)
-    const b = parseInt(color.slice(5, 7), 16)
+    const r = Number.parseInt(color.slice(1, 3), 16)
+    const g = Number.parseInt(color.slice(3, 5), 16)
+    const b = Number.parseInt(color.slice(5, 7), 16)
     return `rgba(${r}, ${g}, ${b}, ${alpha})`
   }
   return color
@@ -109,7 +109,7 @@ class VyChart extends HTMLElement {
     this._abort = null
     this._onTick = (ev) => this._handleTick(ev.detail)
     window.addEventListener('vyview:tick', this._onTick)
-    this._load()
+    void this._load()
   }
 
   disconnectedCallback() {
@@ -437,7 +437,7 @@ class VyChart extends HTMLElement {
     }
 
     this._uplot = new uPlot(opts, this._data, host)
-    document.fonts?.ready.then(() => {
+    void document.fonts?.ready.then(() => {
       if (this.isConnected && this._uplot) this._uplot.redraw(false)
     })
     this._tip = document.createElement('div')

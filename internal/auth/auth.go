@@ -260,16 +260,19 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		nextTarget := sanitizeNext(r.URL.RequestURI())
+		// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- nextTarget is sanitized to a local relative path
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(nextTarget), http.StatusSeeOther)
 	})
 }
 
 func (m *Manager) handleLoginGet(w http.ResponseWriter, r *http.Request, errMsg string, status int) {
 	if _, _, ok := m.validateSession(r); ok && errMsg == "" {
+		// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- sanitizeNext enforces local relative path
 		http.Redirect(w, r, sanitizeNext(r.URL.Query().Get("next")), http.StatusSeeOther) //nolint:gosec // G710: sanitizeNext enforces local relative path
 		return
 	}
 	csrf := randomToken()
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- Secure is set dynamically via m.isHTTPS(r) for loopback HTTP tests
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r) for loopback HTTP tests
 		Name:     csrfCookieName,
 		Value:    csrf,
@@ -362,6 +365,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("remember") == "yes" {
 		maxAge = int(absoluteTimeout.Seconds())
 	}
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- Secure is set dynamically via m.isHTTPS(r)
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     sessionCookieName,
 		Value:    sid,
@@ -371,6 +375,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		Secure:   m.isHTTPS(r),
 		MaxAge:   maxAge,
 	})
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- Secure is set dynamically via m.isHTTPS(r)
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     csrfCookieName,
 		Value:    "",
@@ -380,6 +385,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		Secure:   m.isHTTPS(r),
 		MaxAge:   -1,
 	})
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- sanitizeNext enforces local relative path
 	http.Redirect(w, r, sanitizeNext(r.PostFormValue("next")), http.StatusSeeOther) //nolint:gosec // G710: sanitizeNext enforces local relative path
 }
 
@@ -407,6 +413,7 @@ func (m *Manager) handleLogoutPost(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookieName); err == nil {
 		m.deleteSession(c.Value)
 	}
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- Secure is set dynamically via m.isHTTPS(r)
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is set dynamically via m.isHTTPS(r)
 		Name:     sessionCookieName,
 		Value:    "",
@@ -592,7 +599,8 @@ func (m *Manager) clientIP(r *http.Request) string {
 
 func sanitizeNext(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/login") || strings.HasPrefix(raw, "/logout") {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") ||
+		strings.ContainsAny(raw, "\\\r\n\t") || strings.HasPrefix(raw, "/login") || strings.HasPrefix(raw, "/logout") {
 		return "/"
 	}
 	u, err := url.Parse(raw)

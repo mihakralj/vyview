@@ -13,7 +13,7 @@ function unpacked(root, pkg, version) {
   if (manifest.name !== pkg || manifest.version !== version) throw new Error(`Expected ${pkg}@${version}`);
   return root;
 }
-const names = field => [...new Set(slots.map(s => s[field]))].sort();
+const names = field => [...new Set(slots.map(s => s[field]))].sort((a, b) => a.localeCompare(b));
 const symbols = [];
 for (const [field, pkg, version, dir, root] of [
   ['codicon', '@vscode/codicons', '0.0.36', 'src/icons', process.argv[2]],
@@ -23,7 +23,14 @@ for (const [field, pkg, version, dir, root] of [
   for (const name of names(field)) {
     const raw = fs.readFileSync(path.join(root, dir, `${name}.svg`), 'utf8');
     const [, viewBox, body] = raw.match(/<svg\b[^>]*\bviewBox="([^"]+)"[^>]*>([\s\S]+?)<\/svg>/);
-    symbols.push(`<symbol id="${field}-${name}" viewBox="${viewBox}">${body.replace(/<!--[\s\S]*?-->/g, '').trim()}</symbol>`);
+    let cleaned = body;
+    let prev;
+    do {
+      prev = cleaned;
+      cleaned = cleaned.replace(/<!--[\s\S]*?-->/g, '');
+    } while (cleaned !== prev);
+    if (cleaned.includes('<!--')) throw new Error(`Unclosed comment in ${field}:${name}`);
+    symbols.push(`<symbol id="${field}-${name}" viewBox="${viewBox}">${cleaned.trim()}</symbol>`);
   }
 }
 for (const [field, pkg, version, root] of [

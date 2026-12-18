@@ -262,6 +262,7 @@ func countJournal(ctx context.Context, scope JournalScope, since, band string, e
 	defer cancel()
 	args := append(append([]string{"-o", "cat", "--no-pager"}, window...), "-p", band)
 	args = append(args, selection...)
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- fixed binary constant JournalctlPath with validated args
 	cmd := exec.CommandContext(runCtx, JournalctlPath, args...)
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}
 	// Once journalctl has exited, stop waiting for a child still holding its pipes.
@@ -431,6 +432,7 @@ func VerifyUnixPassword(ctx context.Context, username, password string) error {
 	runCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- fixed binary constant UnixChkpwdPath with validated username
 	cmd := exec.CommandContext(runCtx, UnixChkpwdPath, username, "nonull")
 	cmd.WaitDelay = 500 * time.Millisecond
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/sbin:/sbin:/usr/bin:/bin"}
@@ -484,6 +486,7 @@ func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, err
 	runCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- bin is from fixed read-only allowlist
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	cmd.WaitDelay = 500 * time.Millisecond
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}

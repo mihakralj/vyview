@@ -120,7 +120,7 @@ function fitAllColumns() {
   }
 }
 fitAllColumns()
-document.fonts?.ready.then(fitAllColumns)
+void document.fonts?.ready.then(fitAllColumns)
 
 function setRunLabel(button, icon, label) {
   button.querySelector('use')?.setAttribute('href', icon)
@@ -438,14 +438,14 @@ if (document.querySelector('#log-sources')) {
   const pollCounts = (attempt = 0) => {
     clearTimeout(countPoll)
     if (!main.querySelector('[data-log-pending]') || attempt >= 90) return
-    const href = window.location.href
+    const href = window.location.pathname + window.location.search
     countPoll = setTimeout(async () => {
       try {
         const response = await fetch(href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
         if (!response.ok || response.redirected) throw new Error(`HTTP ${response.status}`)
         const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('#log-sources')
         const current = main.querySelector('#log-sources')
-        if (pending || href !== window.location.href || !next || !current) return
+        if (pending || href !== window.location.pathname + window.location.search || !next || !current) return
         if (!next.querySelector('[data-log-pending]')) {
           const focused = document.activeElement?.closest('#log-sources') ? document.activeElement.dataset.logNav : ''
           current.replaceWith(next)
@@ -503,7 +503,7 @@ if (document.querySelector('#log-sources')) {
     const link = event.target.closest('a[data-log-nav]')
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    loadLogs(new URL(link.href), link.dataset.logNav)
+    void loadLogs(new URL(link.href), link.dataset.logNav)
   })
   main.addEventListener('submit', event => {
     if (!event.target.matches('[data-log-form]')) return
@@ -512,7 +512,7 @@ if (document.querySelector('#log-sources')) {
     for (const [key, value] of new FormData(event.target)) {
       if (value) url.searchParams.set(key, value)
     }
-    loadLogs(url, event.submitter?.dataset.logNav)
+    void loadLogs(url, event.submitter?.dataset.logNav)
   })
   window.addEventListener('popstate', () => loadLogs(new URL(window.location.href), '', false))
   pollCounts()
@@ -815,11 +815,21 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       if (es || document.hidden || !main || navigatingLogs) return
       clearTimeout(reconnectTimer)
       reconnectTimer = null
-      const params = new URLSearchParams(window.location.search)
+      const allowedEventParams = new Set([
+        'family', 'format', 'image', 'metric', 'newer', 'node', 'older',
+        'pool', 'priority', 'range', 'scenario', 'scoutTheme', 'sort',
+        'sources', 'tab', 'window',
+      ])
+      const params = new URLSearchParams()
+      for (const [k, v] of new URLSearchParams(window.location.search)) {
+        if (allowedEventParams.has(k)) params.set(k, v)
+      }
       params.set('path', path)
       if (initialConnect) params.set('skip_init', '1')
       initialConnect = false
-      const stream = new EventSource('/events?' + params.toString())
+      const streamUrl = new URL('/events', window.location.origin)
+      streamUrl.search = params.toString()
+      const stream = new EventSource(streamUrl.pathname + streamUrl.search)
       es = stream
       es.addEventListener('open', () => {
         reconnectAttempt = 0

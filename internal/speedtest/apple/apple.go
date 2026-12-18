@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-cryptographic speedtest payload/jitter
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -150,9 +150,10 @@ func Measure(ctx context.Context, opts Options, sink output.Sink) error {
 func (s *session) transport() *http.Transport {
 	tlsConfig := s.opts.TLSConfig.Clone()
 	if tlsConfig == nil {
-		tlsConfig = &tls.Config{}
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13}
+	} else {
+		tlsConfig.MinVersion = tls.VersionTLS13
 	}
-	tlsConfig.MinVersion = tls.VersionTLS13
 	t := &http.Transport{
 		Proxy:                  nil,
 		DialContext:            netutil.SafeDialContext(&net.Dialer{Timeout: 10 * time.Second}, ""),

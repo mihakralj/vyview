@@ -116,6 +116,7 @@ func CollectDHCPPools(root fs.FS, cfgRoot *vyosconfig.Node, nowUnix int64) []DHC
 	}
 
 	// Count unique active lease IPs per subnet.
+	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map -- populated by collectActiveLeaseIPs below
 	activeIPs := make(map[netip.Addr]struct{})
 	if root != nil {
 		for _, path := range []string{

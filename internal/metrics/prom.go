@@ -217,6 +217,7 @@ func Handler(store *ring.Store, pc *probe.Client) http.Handler {
 
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- text/plain Prometheus exposition
 		_, _ = w.Write(b.Bytes())
 	})
 }

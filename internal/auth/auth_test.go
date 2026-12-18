@@ -332,3 +332,26 @@ func TestSessionContextCancelsOnLogout(t *testing.T) {
 		t.Fatal("active request context was not cancelled on session logout")
 	}
 }
+
+func TestSanitizeNextRejectsBackslashAndOpenRedirects(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", "/"},
+		{"/interfaces", "/interfaces"},
+		{"/logs?source=vyview", "/logs?source=vyview"},
+		{"//evil.example/path", "/"},
+		{"/\\evil.example/path", "/"},
+		{"/foo\\bar", "/"},
+		{"https://evil.example/", "/"},
+		{"/login", "/"},
+		{"/logout", "/"},
+		{"/\r\nLocation: https://evil.example", "/"},
+	}
+	for _, tc := range cases {
+		if got := sanitizeNext(tc.raw); got != tc.want {
+			t.Errorf("sanitizeNext(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

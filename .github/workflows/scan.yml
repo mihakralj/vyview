@@ -23,7 +23,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -36,12 +36,12 @@ jobs:
           echo "go=$go" >> "$GITHUB_OUTPUT"
           echo "node=$node" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: ${{ steps.tools.outputs.go }}
           cache-dependency-path: go.sum
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ steps.tools.outputs.node }}
           cache: npm
@@ -73,14 +73,14 @@ jobs:
       - name: golangci-lint (SARIF + Checkstyle)
         id: golangci
         continue-on-error: true
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
         with:
           version: latest
           args: --output.sarif.path=dist/scan/golangci-lint.sarif --output.checkstyle.path=dist/scan/golangci-lint.xml
 
       - name: Upload golangci-lint SARIF
         if: always() && hashFiles('dist/scan/golangci-lint.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/golangci-lint.sarif
           category: golangci-lint
@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload govulncheck SARIF
         if: always() && hashFiles('dist/scan/govulncheck.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/govulncheck.sarif
           category: govulncheck
@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload Go scan artifacts for SonarQube
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scan-go
           path: dist/scan/
@@ -137,7 +137,7 @@ jobs:
       security-events: write
       actions: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -148,7 +148,7 @@ jobs:
           node=$(sed -n 's/^node = "\(.*\)"$/\1/p' mise.toml)
           echo "node=$node" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ steps.tools.outputs.node }}
           cache: npm
@@ -161,17 +161,19 @@ jobs:
       - name: ESLint (flat config)
         id: eslint
         continue-on-error: true
-        run: npx --yes eslint@9 --config eslint.config.mjs .
+        run: |
+          npm install --ignore-scripts --no-save --prefix /tmp/eslint eslint@9.26.0
+          /tmp/eslint/node_modules/.bin/eslint --config eslint.config.mjs .
 
       - name: actionlint
         id: actionlint
         continue-on-error: true
-        uses: raven-actions/actionlint@v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
 
       - name: zizmor (GitHub Actions security audit)
         id: zizmor
         continue-on-error: true
-        uses: zizmorcore/zizmor-action@v0.9.2
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           inputs: .github/workflows
           advanced-security: true
@@ -201,14 +203,14 @@ jobs:
 
       - name: Upload Semgrep SARIF
         if: always() && hashFiles('dist/scan/semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/semgrep.sarif
           category: semgrep
 
       - name: Upload Semgrep vyview rules SARIF
         if: always() && hashFiles('dist/scan/semgrep-vyview.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/semgrep-vyview.sarif
           category: semgrep-vyview
@@ -219,12 +221,12 @@ jobs:
         run: |
           mkdir -p dist/scan
           gitleaks_ver="8.24.2"
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_ver}/gitleaks_${gitleaks_ver}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
           gitleaks detect --no-git --config .gitleaks.toml --report-format sarif --report-path dist/scan/gitleaks.sarif
 
       - name: Upload Gitleaks SARIF
         if: always() && hashFiles('dist/scan/gitleaks.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/gitleaks.sarif
           category: gitleaks
@@ -235,13 +237,13 @@ jobs:
         run: |
           mkdir -p dist/scan
           osv_ver="2.8.0"
-          curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${osv_ver}/osv-scanner_linux_amd64" -o /usr/local/bin/osv-scanner
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/google/osv-scanner/releases/download/v${osv_ver}/osv-scanner_linux_amd64" -o /usr/local/bin/osv-scanner
           chmod +x /usr/local/bin/osv-scanner
           osv-scanner scan --lockfile=go.mod --lockfile=package-lock.json --format=sarif --output=dist/scan/osv.sarif
 
       - name: Upload OSV-Scanner SARIF
         if: always() && hashFiles('dist/scan/osv.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: dist/scan/osv.sarif
           category: osv-scanner
@@ -272,7 +274,7 @@ jobs:
 
       - name: Upload SAST artifacts for SonarQube
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scan-sast
           path: dist/scan/
@@ -303,23 +305,23 @@ jobs:
       matrix:
         language: [go, javascript-typescript, actions]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Setup Go for CodeQL
         if: matrix.language == 'go'
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
 
-      - uses: github/codeql-action/init@v4
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: ${{ matrix.language }}
 
-      - uses: github/codeql-action/autobuild@v4
+      - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
 
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:${{ matrix.language }}"
 
@@ -327,7 +329,7 @@ jobs:
     name: Playwright & Accessibility
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -339,12 +341,12 @@ jobs:
           echo "go=$go" >> "$GITHUB_OUTPUT"
           echo "node=$node" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: ${{ steps.tools.outputs.go }}
           cache-dependency-path: go.sum
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ steps.tools.outputs.node }}
           cache: npm
@@ -352,7 +354,7 @@ jobs:
       - name: Install Playwright & run browser suite
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          ./node_modules/.bin/playwright install --with-deps chromium
           make browser
 
   sonarcloud:
@@ -364,18 +366,18 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: scan-go
           path: dist/scan
         continue-on-error: true
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: scan-sast
           path: dist/scan
@@ -389,7 +391,7 @@ jobs:
           restore-keys: ${{ runner.os }}-sonar
 
       - name: Authenticate with SonarQube Cloud (US OIDC)
-        uses: SonarSource/sonarqube-auth-action@v1.2
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
         id: auth
         with:
           sonar-region: us
@@ -413,13 +415,13 @@ jobs:
       models: read
       security-events: read
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: scan-go
           path: dist/scan
         continue-on-error: true
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: scan-sast
           path: dist/scan
