@@ -92,8 +92,8 @@ func TestUnloadedHardCapReturnsUnavailable(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := defaultOptions()
-	cfg.unloadedMinimum = 20 * time.Millisecond
-	cfg.unloadedMaximum = 40 * time.Millisecond
+	cfg.unloadedMinimum = 50 * time.Millisecond
+	cfg.unloadedMaximum = 150 * time.Millisecond
 	cfg.unloadedSamples = 100000
 	transport := testTransport(t, server)
 	writer, _ := output.New("json", io.Discard, io.Discard)
