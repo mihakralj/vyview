@@ -403,10 +403,10 @@ jobs:
             -Dsonar.organization=${{ steps.auth.outputs.organization }}
             -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
 
-  notify-failure:
-    name: Discord CI Alert
+  notify:
+    name: Discord CI Verdict
     needs: [go-and-assets, sast-and-supply-chain, codeql, browser, sonarcloud]
-    if: ${{ failure() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -463,6 +463,8 @@ jobs:
           run_number = os.environ["RUN_NUMBER"]
           run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
           commit_url = f"https://github.com/{repo}/commit/{sha}"
+          security_url = f"https://github.com/{repo}/security/code-scanning"
+          sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyview"
 
           def read_failures(path_str: str) -> str:
               p = Path(path_str)
@@ -562,7 +564,7 @@ jobs:
           log_sections = []
           for job in jobs:
               name = job.get("name", "")
-              if name == "Discord CI Alert":
+              if name in ("Discord CI Alert", "Discord CI Verdict"):
                   continue
               conclusion = job.get("conclusion")
               url = job.get("html_url") or run_url
@@ -589,7 +591,7 @@ jobs:
                       except Exception:
                           pass
 
-          if not failed_lines:
+          if not failed_lines and not passed_names:
               fallback = [
                   ("Go, Assets & Vulns", os.environ.get("RES_GO", "")),
                   ("SAST, Shell, JS & Supply Chain", os.environ.get("RES_SAST", "")),
@@ -604,35 +606,55 @@ jobs:
                   elif res == "success":
                       passed_names.append(name)
 
-          ai_summary = ai_summarize("\n\n".join(log_sections)) if log_sections else ""
-
-          fields = [
-              {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
-              {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
-              {
-                  "name": "Failed jobs & sensors",
-                  "value": trunc("\n".join(failed_lines) or "See workflow run logs for details."),
-                  "inline": False,
-              },
-          ]
-          if ai_summary:
-              fields.append({
-                  "name": "AI failure summary",
-                  "value": trunc(ai_summary),
-                  "inline": False,
-              })
-          if passed_names:
-              fields.append({
-                  "name": "Passed",
-                  "value": trunc(", ".join(passed_names)),
-                  "inline": False,
-              })
-
           footer_time = datetime.datetime.now(datetime.timezone.utc).strftime("%B %-d, %Y %-I:%M %p UTC")
+          if failed_lines:
+              ai_summary = ai_summarize("\n\n".join(log_sections)) if log_sections else ""
+              title = f"⚠️ vyview Scan Failed on {ref_name}"
+              color = 15548997
+              fields = [
+                  {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+                  {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+                  {
+                      "name": "Failed jobs & sensors",
+                      "value": trunc("\n".join(failed_lines)),
+                      "inline": False,
+                  },
+              ]
+              if ai_summary:
+                  fields.append({
+                      "name": "AI failure summary",
+                      "value": trunc(ai_summary),
+                      "inline": False,
+                  })
+              if passed_names:
+                  fields.append({
+                      "name": "Passed",
+                      "value": trunc(", ".join(passed_names)),
+                      "inline": False,
+                  })
+          else:
+              title = f"✅ vyview Scan Passed on {ref_name}"
+              color = 5763719
+              fields = [
+                  {"name": "Commit", "value": f"[`{short_sha}`]({commit_url})", "inline": True},
+                  {"name": "Run", "value": f"[#{run_number}]({run_url})", "inline": True},
+                  {
+                      "name": "Verdict",
+                      "value": f"All {len(passed_names)} scan jobs passed · [Code Scanning]({security_url}) · [SonarQube US]({sonar_url})",
+                      "inline": False,
+                  },
+              ]
+              if passed_names:
+                  fields.append({
+                      "name": "Checks passed",
+                      "value": trunc(", ".join(passed_names)),
+                      "inline": False,
+                  })
+
           payload = {
               "embeds": [{
-                  "title": f"⚠️ vyview Scan Failed on {ref_name}",
-                  "color": 15548997,
+                  "title": title,
+                  "color": color,
                   "fields": fields,
                   "footer": {"text": footer_time},
               }]
